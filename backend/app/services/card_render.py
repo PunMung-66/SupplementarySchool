@@ -12,6 +12,7 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 from ..config import settings
 from ..models import Student
+from .logo_storage import LogoStorage
 
 # ID-1 / credit card size
 CARD_W_MM, CARD_H_MM = 85.6, 54.0
@@ -91,21 +92,21 @@ def render_card(student: Student, token: str | None, photo: Path | None = None) 
     d.rectangle([0, header_h, W, header_h + 10], fill=ACCENT)
     logo_box = (24, 15, 24 + 90, 15 + 90)
     logo = None
-    if settings.card_logo_path and Path(settings.card_logo_path).exists():
+    logo_path = LogoStorage().raster_path() or (Path(settings.card_logo_path) if settings.card_logo_path else None)
+    if logo_path and logo_path.exists():
         try:
-            logo = Image.open(settings.card_logo_path).convert("RGBA")
+            logo = Image.open(logo_path).convert("RGBA")
         except Exception:
             logo = None
+    text_x = 136
     if logo:
         logo = ImageOps.contain(logo, (90, 90))
         img.paste(logo, logo_box[:2], logo)
     else:
-        d.ellipse(logo_box, fill="white")
-        d.text(((logo_box[0] + logo_box[2]) / 2, (logo_box[1] + logo_box[3]) / 2),
-               "LOGO", font=_font(22, True), fill=PRIMARY, anchor="mm")
-    d.text((136, 38), settings.school_name, font=_fit_text(d, settings.school_name, W - 160, 40, True),
+        text_x = 32  # no logo uploaded: just the school name, no placeholder
+    d.text((text_x, 38), settings.school_name, font=_fit_text(d, settings.school_name, W - text_x - 24, 40, True),
            fill="white", anchor="lm")
-    d.text((136, 88), "บัตรประจำตัวนักเรียน  STUDENT CARD", font=_font(24), fill=(219, 234, 254), anchor="lm")
+    d.text((text_x, 88), "บัตรประจำตัวนักเรียน  STUDENT CARD", font=_font(24), fill=(219, 234, 254), anchor="lm")
 
     # photo
     px, py, pw, ph = 36, 160, 270, 340

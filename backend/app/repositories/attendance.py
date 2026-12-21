@@ -2,7 +2,7 @@ from datetime import date
 
 from sqlmodel import col, select, update, delete
 
-from ..models import Attendance, AttendanceEdit, AttendanceStatus, QuotaLedger, StaffUser
+from ..models import Attendance, AttendanceEdit, AttendanceStatus, Enrollment, QuotaLedger, StaffUser
 from .base import BaseRepository
 
 
@@ -26,13 +26,19 @@ class AttendanceRepository(BaseRepository[Attendance]):
     def on_date(self, day: date) -> list[Attendance]:
         return list(self.session.exec(select(Attendance).where(Attendance.attend_date == day)).all())
 
-    def session_ids_for_student(self, student_id: int, start: date, end: date) -> set[int]:
-        return set(self.session.exec(
-            select(Attendance.session_id).where(
-                Attendance.student_id == student_id, col(Attendance.session_id).is_not(None),
-                Attendance.attend_date >= start, Attendance.attend_date <= end,
-            )
-        ).all())
+    def last_with(self, student_id: int, enrollment_ids: set[int] | None = None, course_id: int | None = None,
+                  no_package: bool = False, teacher_set: bool = False) -> Attendance | None:
+        """The student's most recent check-in matching the filters (used for 'same as last time' defaults)."""
+        stmt = select(Attendance).where(Attendance.student_id == student_id)
+        if enrollment_ids is not None:
+            stmt = stmt.where(col(Attendance.enrollment_id).in_(enrollment_ids or {-1}))
+        if course_id is not None:
+            stmt = stmt.join(Enrollment, Enrollment.id == Attendance.enrollment_id).where(Enrollment.course_id == course_id)
+        if no_package:
+            stmt = stmt.where(col(Attendance.enrollment_id).is_(None))
+        if teacher_set:
+            stmt = stmt.where(col(Attendance.teacher_id).is_not(None))
+        return self.session.exec(stmt.order_by(col(Attendance.attend_date).desc(), col(Attendance.id).desc())).first()
 
     def makeup_of(self, leave_id: int) -> Attendance | None:
         return self.session.exec(select(Attendance).where(Attendance.makeup_for_id == leave_id)).first()
@@ -54,6 +60,15 @@ class AttendanceRepository(BaseRepository[Attendance]):
             stmt = stmt.where(Attendance.student_id == student_id)
         return list(self.session.exec(
             stmt.order_by(Attendance.attend_date, col(Attendance.check_in_at), Attendance.id)
+        ).all())
+
+    def unassigned(self, limit: int = 500) -> list[Attendance]:
+        """Present check-ins with no package that are not pay-per-visit: course still to choose."""
+        return list(self.session.exec(
+            select(Attendance).where(
+                Attendance.status == AttendanceStatus.present.value,
+                col(Attendance.enrollment_id).is_(None), col(Attendance.pay_per_visit).is_(False),
+            ).order_by(col(Attendance.attend_date).desc(), col(Attendance.id).desc()).limit(limit)
         ).all())
 
     def open_before(self, day: date) -> list[Attendance]:

@@ -94,16 +94,16 @@ function UserDialog({ user, teachers, onClose, onSaved }: { user: User | null; t
       <DialogContent>
         <DialogHeader><DialogTitle>{user ? `แก้ไขบัญชี ${user.username}` : "เพิ่มบัญชี"}</DialogTitle></DialogHeader>
         <form onSubmit={submit} className="grid gap-3 sm:grid-cols-2">
-          <Field label="Username (for login)"><Input required disabled={!!user} value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} /></Field>
-          <Field label="Display name"><Input required value={f.display_name} onChange={(e) => setF({ ...f, display_name: e.target.value })} /></Field>
-          {!user && <Field label="Password (min. 6 characters)"><Input required type="password" minLength={6} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} autoComplete="new-password" /></Field>}
+          <Field label="Username (for login)" required><Input required disabled={!!user} value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} /></Field>
+          <Field label="Display name" required><Input required value={f.display_name} onChange={(e) => setF({ ...f, display_name: e.target.value })} /></Field>
+          {!user && <Field label="Password (min. 6 characters)" required><Input required type="password" minLength={6} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} autoComplete="new-password" /></Field>}
           <Field label="Role">
             <Select value={f.role} onChange={(e) => setF({ ...f, role: e.target.value as Role })}>
               {(Object.keys(ROLE_LABEL) as Role[]).map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
             </Select>
           </Field>
           {f.role === "teacher" && (
-            <Field label="Teacher *">
+            <Field label="Teacher" required>
               <Select required value={f.teacher_id} onChange={(e) => setF({ ...f, teacher_id: e.target.value })}>
                 <option value="">- เลือกครู -</option>
                 {teachers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
@@ -147,7 +147,7 @@ function ResetDialog({ user, onClose, onSaved }: { user: User; onClose: () => vo
           <DialogDescription>แจ้งรหัสใหม่ให้เจ้าของบัญชีโดยตรง</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-3">
-          <Field label="New password (min. 6 characters)"><Input required type="password" minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" /></Field>
+          <Field label="New password (min. 6 characters)" required><Input required type="password" minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" /></Field>
           {error && <p className="text-sm text-destructive">{error}</p>}
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>

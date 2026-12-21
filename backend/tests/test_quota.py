@@ -1,8 +1,8 @@
 """Phase 2: courses, packages (enrollments) and the quota ledger."""
 
 
-def scan(client, token):
-    r = client.post("/api/scan", json={"qr_token": token})
+def scan(client, token, **extra):
+    r = client.post("/api/scan", json={"qr_token": token, **extra})
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -194,7 +194,7 @@ def test_expired_package_not_used_and_status(client, clock, carded_student, make
     assert pkg(client, e["id"])["status"] == "expired"
     r = scan(client, token)
     assert r["attendance"]["enrollment_id"] is None and r["quota"] is None
-    assert r["warnings"] and "ไม่ได้ตัดแพ็กเกจ" in r["warnings"][0]
+    assert r["attendance"]["pay_per_visit"] is True and r["warnings"] == ["จ่ายรายครั้ง (ไม่ตัดแพ็กเกจ)"]
     assert pkg(client, e["id"])["remaining"] == 10
 
 
@@ -238,16 +238,16 @@ def test_used_up_package_is_not_picked(client, make_student, make_course, sell):
 
 
 # ---------- multiple enrollments ----------
-def test_picks_soonest_expiring(client, clock, make_student, make_course, sell):
+def test_several_packages_leave_course_unassigned(client, clock, make_student, make_course, sell):
     s = make_student()
     clock.set(2026, 12, 1, 3, 0)
-    no_expiry = sell(s["id"], make_course(name="ไม่หมดอายุ")["id"])
-    long_ = sell(s["id"], make_course(name="90 วัน", valid_days=90)["id"])
-    short = sell(s["id"], make_course(name="30 วัน", valid_days=30)["id"])
+    a = sell(s["id"], make_course(name="A")["id"])
+    b = sell(s["id"], make_course(name="B")["id"])
     clock.set(2026, 12, 21, 9, 0)
     r = manual(client, student_id=s["id"], attend_date="2026-12-21", status="present", check_in_at="2026-12-21T16:00:00").json()
-    assert r["enrollment_id"] == short["id"]
-    assert {pkg(client, x["id"])["remaining"] for x in (no_expiry, long_)} == {10}
+    assert r["enrollment_id"] is None and r["unassigned"] is True and r["pay_per_visit"] is False
+    assert {pkg(client, x["id"])["remaining"] for x in (a, b)} == {10}  # nothing deducted yet
+    assert [x["id"] for x in client.get("/api/attendance/unassigned").json()] == [r["id"]]
 
 
 def test_two_classes_same_day_two_packages(client, clock, carded_student, make_course, sell):
@@ -256,12 +256,13 @@ def test_two_classes_same_day_two_packages(client, clock, carded_student, make_c
     math = sell(s["id"], make_course(name="คณิต", valid_days=30)["id"])
     eng = sell(s["id"], make_course(name="อังกฤษ", unit="hour", amount=20)["id"])
     clock.set(2026, 12, 21, 6, 0)
-    r1 = scan(client, token)
+    r1 = scan(client, token, enrollment_id=math["id"])  # staff picked the course on the scan screen
     assert r1["action"] == "check_in" and r1["attendance"]["enrollment_id"] == math["id"]
+    assert {o["id"] for o in r1["options"]} == {math["id"], eng["id"]}
     clock.advance(hours=2)
     assert scan(client, token)["action"] == "check_out"
     clock.advance(minutes=5)
-    r3 = scan(client, token)
+    r3 = scan(client, token)  # only English is left for today -> used without asking
     assert r3["action"] == "check_in" and r3["attendance"]["enrollment_id"] == eng["id"]
     clock.advance(hours=2)
     assert scan(client, token)["action"] == "check_out"
@@ -301,7 +302,10 @@ def test_pay_per_visit_with_fee(client, clock, carded_student):
     clock.set(2026, 12, 21, 9, 0)
     r = scan(client, token)
     assert r["attendance"]["enrollment_id"] is None and r["quota"] is None
-    assert r["warnings"] == ["ไม่มีแพ็กเกจ (จ่ายรายครั้ง)"]
+    assert r["attendance"]["pay_per_visit"] is True and r["warnings"] == ["จ่ายรายครั้ง (ไม่ตัดแพ็กเกจ)"]
+    clock.advance(hours=2)
+    out = scan(client, token)["attendance"]
+    assert out["fee"] == 500.0  # default visit rate 250/hr x 2 h
     a = edit(client, r["attendance"]["id"], fee=350).json()
     assert a["fee"] == 350.0
     m = manual(client, student_id=s["id"], attend_date="2026-12-20", status="present",

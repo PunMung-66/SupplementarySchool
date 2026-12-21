@@ -17,7 +17,7 @@ from .repositories.enrollments import EnrollmentRepository
 from .repositories.payments import PaymentRepository
 from .repositories.reports import ReportRepository
 from .repositories.settings import SettingsRepository
-from .repositories.schedule import ClassRepository, RoomRepository, SessionRepository, TeacherRepository
+from .repositories.schedule import ClassRepository, RoomRepository, TeacherRepository
 from .repositories.students import StudentRepository
 from .repositories.users import UserRepository
 from .security import COOKIE_NAME, decode_user_id
@@ -75,8 +75,6 @@ def get_class_repo(s: SessionDep) -> ClassRepository:
     return ClassRepository(s)
 
 
-def get_session_repo(s: SessionDep) -> SessionRepository:
-    return SessionRepository(s)
 
 
 def get_photo_storage() -> PhotoStorage:
@@ -93,7 +91,6 @@ EnrollmentRepoDep = Annotated[EnrollmentRepository, Depends(get_enrollment_repo)
 TeacherRepoDep = Annotated[TeacherRepository, Depends(get_teacher_repo)]
 RoomRepoDep = Annotated[RoomRepository, Depends(get_room_repo)]
 ClassRepoDep = Annotated[ClassRepository, Depends(get_class_repo)]
-ClassSessionRepoDep = Annotated[SessionRepository, Depends(get_session_repo)]
 
 
 # ---------- services ----------
@@ -109,8 +106,8 @@ def get_card_service(students: StudentRepoDep, cards: CardRepoDep, photos: Photo
     return CardService(students, cards, photos)
 
 
-def get_course_service(courses: CourseRepoDep) -> CourseService:
-    return CourseService(courses)
+def get_course_service(courses: CourseRepoDep, teachers: TeacherRepoDep) -> CourseService:
+    return CourseService(courses, teachers)
 
 
 def get_payment_repo(s: SessionDep) -> PaymentRepository:
@@ -121,18 +118,17 @@ PaymentRepoDep = Annotated[PaymentRepository, Depends(get_payment_repo)]
 
 
 def get_quota_service(enr: EnrollmentRepoDep, courses: CourseRepoDep, students: StudentRepoDep,
-                      classes: ClassRepoDep, payments: PaymentRepoDep) -> QuotaService:
-    return QuotaService(enr, courses, students, classes, payments)
+                      classes: ClassRepoDep, payments: PaymentRepoDep, teachers: TeacherRepoDep) -> QuotaService:
+    return QuotaService(enr, courses, students, classes, payments, teachers)
 
 
 def get_resource_service(teachers: TeacherRepoDep, rooms: RoomRepoDep) -> ResourceService:
     return ResourceService(teachers, rooms)
 
 
-def get_schedule_service(classes: ClassRepoDep, sessions: ClassSessionRepoDep, teachers: TeacherRepoDep,
-                         rooms: RoomRepoDep, courses: CourseRepoDep, enr: EnrollmentRepoDep,
-                         att: AttendanceRepoDep, students: StudentRepoDep) -> ScheduleService:
-    return ScheduleService(classes, sessions, teachers, rooms, courses, enr, att, students)
+def get_schedule_service(classes: ClassRepoDep, teachers: TeacherRepoDep, rooms: RoomRepoDep,
+                         courses: CourseRepoDep, enr: EnrollmentRepoDep) -> ScheduleService:
+    return ScheduleService(classes, teachers, rooms, courses, enr)
 
 
 CourseServiceDep = Annotated[CourseService, Depends(get_course_service)]
@@ -141,9 +137,9 @@ ResourceServiceDep = Annotated[ResourceService, Depends(get_resource_service)]
 ScheduleServiceDep = Annotated[ScheduleService, Depends(get_schedule_service)]
 
 
-def get_report_service(s: SessionDep, teachers: TeacherRepoDep, schedule: ScheduleServiceDep,
-                       payments: PaymentRepoDep, quota: QuotaServiceDep) -> ReportService:
-    return ReportService(ReportRepository(s), teachers, schedule, payments, quota)
+def get_report_service(s: SessionDep, teachers: TeacherRepoDep, payments: PaymentRepoDep,
+                       quota: QuotaServiceDep) -> ReportService:
+    return ReportService(ReportRepository(s), teachers, payments, quota)
 
 
 ReportServiceDep = Annotated[ReportService, Depends(get_report_service)]
@@ -156,9 +152,9 @@ def get_payment_service(payments: PaymentRepoDep, quota: QuotaServiceDep) -> Pay
 PaymentServiceDep = Annotated[PaymentService, Depends(get_payment_service)]
 
 
-def get_attendance_service(att: AttendanceRepoDep, students: StudentRepoDep, cards: CardRepoDep,
-                           quota: QuotaServiceDep, schedule: ScheduleServiceDep) -> AttendanceService:
-    return AttendanceService(att, students, cards, quota, schedule)
+def get_attendance_service(s: SessionDep, att: AttendanceRepoDep, students: StudentRepoDep, cards: CardRepoDep,
+                           quota: QuotaServiceDep, teachers: TeacherRepoDep) -> AttendanceService:
+    return AttendanceService(att, students, cards, quota, teachers, SettingsService(SettingsRepository(s)))
 
 
 AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
@@ -200,7 +196,7 @@ def require_roles(*roles: Role):
 # Phase 1: admin and staff can use everything (teachers come later).
 StaffDep = Annotated[StaffUser, Depends(require_roles(Role.admin, Role.staff))]
 AdminDep = Annotated[StaffUser, Depends(require_roles(Role.admin))]
-# Timetable (read-only) is also open to teachers; they only see their own sessions.
+# Timetable (read-only) is also open to teachers; they only see their own classes.
 TimetableUserDep = Annotated[StaffUser, Depends(require_roles(Role.admin, Role.staff, Role.teacher))]
 
 

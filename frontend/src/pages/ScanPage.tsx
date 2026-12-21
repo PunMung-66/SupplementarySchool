@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Html5Qrcode } from "html5-qrcode";
 import { Camera, CameraOff, LogIn, Search } from "lucide-react";
-import { api, type ScanResult, type Student } from "@/lib/api";
+import { api, type Attendance, type ScanResult, type Student } from "@/lib/api";
+import { useTeachers } from "@/lib/useTeachers";
+import { notifyAttendanceChanged } from "@/lib/unassigned";
+import { CourseAssign } from "@/components/CourseAssign";
 import { fmtTime, hoursLabel } from "@/lib/time";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -45,14 +48,21 @@ export default function ScanPage() {
       const result = await api<ScanResult>("/api/scan", { method: "POST", json: body });
       setShown({ ok: true, result });
       beep(result.action === "check_in" || result.action === "check_out");
+      notifyAttendanceChanged();
     } catch (e) {
       setShown({ ok: false, message: (e as Error).message });
       beep(false);
     } finally {
       busyRef.current = false;
       window.clearTimeout(hideTimer.current);
-      hideTimer.current = window.setTimeout(() => setShown(null), 8000);
+      hideTimer.current = window.setTimeout(() => setShown((cur) => (cur?.ok && cur.result.attendance.unassigned ? cur : null)), 12000);
     }
+  }, []);
+  // the course / pay-per-visit / teacher was changed on the result card: show it and keep the card a little longer
+  const updated = useCallback((rec: Attendance) => {
+    setShown((cur) => (cur?.ok ? { ok: true, result: { ...cur.result, attendance: rec } } : cur));
+    window.clearTimeout(hideTimer.current);
+    hideTimer.current = window.setTimeout(() => setShown((cur) => (cur?.ok && cur.result.attendance.unassigned ? cur : null)), 12000);
   }, []);
 
   const submit = useCallback((token: string) => {
@@ -109,12 +119,13 @@ export default function ScanPage() {
         <StudentCheckin onPick={(id) => void send({ student_id: id })} />
       </div>
 
-      <ResultPanel shown={shown} />
+      <ResultPanel shown={shown} onUpdated={updated} onClose={() => setShown(null)} />
     </div>
   );
 }
 
-function ResultPanel({ shown }: { shown: Shown | null }) {
+function ResultPanel({ shown, onUpdated, onClose }: { shown: Shown | null; onUpdated: (rec: Attendance) => void; onClose: () => void }) {
+  const teachers = useTeachers();
   if (!shown) {
     return (
       <div className="flex min-h-[420px] items-center justify-center rounded-xl border-2 border-dashed border-border p-6 text-center text-2xl text-muted-foreground">
@@ -143,13 +154,22 @@ function ResultPanel({ shown }: { shown: Shown | null }) {
           <div className="text-xl">{result.student.first_name} {result.student.last_name}</div>
           <div className="text-primary">{result.student.student_code}</div>
           <div className="pt-2 text-lg">{result.message}</div>
-          {result.quota && (
+          {result.quota && a.enrollment_id === result.quota.id && (
             <div className="flex flex-wrap items-center gap-2 pt-1">
               <span className="text-sm">{result.quota.course_name}</span>
               <PackageBadge status={result.quota.status} remaining={result.quota.remaining} unit={result.quota.quota_unit} />
             </div>
           )}
-          {result.warnings.map((w) => (
+          {a.status === "present" && (
+            <div className={cn("space-y-1 rounded-lg border p-2", a.unassigned ? "border-amber-400 bg-amber-50 dark:bg-amber-950/30" : "border-border")}>
+              <div className="text-xs font-medium text-muted-foreground">
+                {a.unassigned ? "⚠ ยังไม่ระบุคอร์ส — เลือกตอนนี้ หรือไปเลือกทีหลังที่ Dashboard ก็ได้" : "Course / teacher (แก้ได้)"}
+              </div>
+              <CourseAssign rec={a} options={result.options} teachers={teachers} onSaved={onUpdated} />
+              {a.unassigned && <button type="button" className="text-xs text-muted-foreground underline" onClick={onClose}>เลือกทีหลัง</button>}
+            </div>
+          )}
+          {result.warnings.filter((w) => !(w.startsWith("ยังไม่ระบุคอร์ส") && !a.unassigned)).map((w) => (
             <div key={w} className={w.includes("ยังไม่ได้ชำระ")
               ? "rounded-md bg-red-100 px-3 py-1.5 text-sm font-bold text-red-800"
               : "rounded-md bg-amber-100 px-3 py-1.5 text-sm font-medium text-amber-900"}>⚠ {w}</div>

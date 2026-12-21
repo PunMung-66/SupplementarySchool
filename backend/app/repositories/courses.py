@@ -8,7 +8,7 @@ class CourseRepository(BaseRepository[Course]):
     model = Course
 
     def list(self, active_only: bool = False) -> list[Course]:
-        stmt = select(Course)
+        stmt = select(Course).where(col(Course.is_archived).is_(False))
         if active_only:
             stmt = stmt.where(col(Course.is_active).is_(True))
         return list(self.session.exec(stmt.order_by(Course.name, Course.id)).all())

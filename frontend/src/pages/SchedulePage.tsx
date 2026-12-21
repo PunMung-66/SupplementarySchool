@@ -1,63 +1,54 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { ChevronLeft, ChevronRight, Pencil, Plus } from "lucide-react";
-import { api, type ClassSession, type Course, type Room, type SchoolClass, type Student, type Teacher } from "@/lib/api";
-import { addDays, fmtThaiDate, todayBkk, WEEKDAYS_MON, weekStart } from "@/lib/time";
+import { Pencil, Plus, Printer, Trash2 } from "lucide-react";
+import { api, type Course, type Room, type SchoolClass, type Teacher } from "@/lib/api";
+import { fmtThaiDate, todayBkk, WEEKDAYS_MON } from "@/lib/time";
+import { useFeedback, useRemove } from "@/components/feedback";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Field, Input, Select } from "@/components/ui/input";
+import { checkRequired, DateInput, Field, Input, RequiredNote, Select } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TBody, THead, Td, Th } from "@/components/ui/table";
-import { SessionDialog } from "@/components/SessionDialog";
+import { SchoolBrand } from "@/components/SchoolBrand";
 
-/** Weekly calendar of every session + recurring class management. */
+/** Weekly board of the usual classes: which teacher, which room, which day and time.
+ *  Information only — check-ins and pay never depend on it. */
 export default function SchedulePage() {
-  const [week, setWeek] = useState(() => weekStart(todayBkk()));
-  const [filter, setFilter] = useState({ teacher_id: "", room_id: "", student_id: "" });
-  const [sessions, setSessions] = useState<ClassSession[]>([]);
+  const [filter, setFilter] = useState({ teacher_id: "", room_id: "" });
   const [teachers, setTeachers] = useState<Teacher[]>([]);
   const [rooms, setRooms] = useState<Room[]>([]);
-  const [students, setStudents] = useState<Student[]>([]);
   const [courses, setCourses] = useState<Course[]>([]);
   const [classes, setClasses] = useState<SchoolClass[]>([]);
-  const [open, setOpen] = useState<ClassSession | null>(null);
-  const [editClass, setEditClass] = useState<SchoolClass | "new" | null>(null);
-  const [newSession, setNewSession] = useState(false);
+  const [edit, setEdit] = useState<SchoolClass | "new" | null>(null);
+  const remove = useRemove();
 
-  const loadRefs = useCallback(async () => {
-    const [t, r, s, c, cl] = await Promise.all([
-      api<Teacher[]>("/api/teachers"), api<Room[]>("/api/rooms"), api<Student[]>("/api/students"),
-      api<Course[]>("/api/courses"), api<SchoolClass[]>("/api/classes"),
+  const load = useCallback(async () => {
+    const [t, r, c, cl] = await Promise.all([
+      api<Teacher[]>("/api/teachers"), api<Room[]>("/api/rooms"), api<Course[]>("/api/courses"), api<SchoolClass[]>("/api/classes"),
     ]);
-    setTeachers(t); setRooms(r); setStudents(s); setCourses(c); setClasses(cl);
+    setTeachers(t); setRooms(r); setCourses(c); setClasses(cl);
   }, []);
-  const loadWeek = useCallback(async () => {
-    const q = new URLSearchParams({ start: week, end: addDays(week, 6) });
-    Object.entries(filter).forEach(([k, v]) => v && q.set(k, v));
-    setSessions(await api<ClassSession[]>(`/api/schedule/sessions?${q}`));
-  }, [week, filter]);
-  useEffect(() => { void loadRefs(); }, [loadRefs]);
-  useEffect(() => { void loadWeek(); }, [loadWeek]);
+  useEffect(() => { void load(); }, [load]);
 
-  const days = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(week, i)), [week]);
   const today = todayBkk();
-  const refresh = () => { setOpen(null); setEditClass(null); setNewSession(false); void loadRefs(); void loadWeek(); };
+  const current = useMemo(() => classes.filter((c) => (!c.end_date || c.end_date >= today)), [classes, today]);
+  const shown = current.filter((c) => (!filter.teacher_id || String(c.teacher_id) === filter.teacher_id)
+    && (!filter.room_id || String(c.room_id) === filter.room_id));
+  const todayWd = (new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7;
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="no-print flex flex-wrap items-center gap-2">
         <h1 className="mr-auto text-2xl font-bold">Schedule</h1>
-        <Button variant="outline" onClick={() => setNewSession(true)}><Plus className="h-4 w-4" />Extra / make-up session</Button>
-        <Button onClick={() => setEditClass("new")}><Plus className="h-4 w-4" />Add class</Button>
+        <Button variant="outline" onClick={() => window.print()}><Printer className="h-4 w-4" />Print</Button>
+        <Button onClick={() => setEdit("new")}><Plus className="h-4 w-4" />Add class</Button>
       </div>
+      <p className="no-print text-sm text-muted-foreground">
+        ตารางนี้ไว้ให้ครูและเจ้าหน้าที่ดูว่าครูคนไหนสอนวันไหน ใช้ห้องไหน เท่านั้น — การตัดชั่วโมงและค่าสอนคิดจากการเช็คชื่อจริง ไม่ได้คิดจากตารางนี้
+      </p>
+      <div className="print-only hidden"><SchoolBrand showName /></div>
 
-      <Card>
+      <Card className="no-print">
         <CardContent className="flex flex-wrap items-end gap-3 p-3">
-          <div className="flex items-center gap-1">
-            <Button size="icon" variant="outline" onClick={() => setWeek(addDays(week, -7))} title="Previous week"><ChevronLeft className="h-4 w-4" /></Button>
-            <div className="min-w-56 text-center text-sm font-semibold">{fmtThaiDate(week)} – {fmtThaiDate(addDays(week, 6))}</div>
-            <Button size="icon" variant="outline" onClick={() => setWeek(addDays(week, 7))} title="Next week"><ChevronRight className="h-4 w-4" /></Button>
-            <Button size="sm" variant="ghost" onClick={() => setWeek(weekStart(today))}>This week</Button>
-          </div>
           <Field label="Teacher">
             <Select value={filter.teacher_id} onChange={(e) => setFilter({ ...filter, teacher_id: e.target.value })}>
               <option value="">All</option>
@@ -70,23 +61,25 @@ export default function SchedulePage() {
               {rooms.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
             </Select>
           </Field>
-          <Field label="Student">
-            <Select value={filter.student_id} onChange={(e) => setFilter({ ...filter, student_id: e.target.value })}>
-              <option value="">All</option>
-              {students.map((s) => <option key={s.id} value={s.id}>{s.nickname} ({s.student_code})</option>)}
-            </Select>
-          </Field>
         </CardContent>
       </Card>
 
       <div className="grid gap-2 md:grid-cols-7">
-        {days.map((d, i) => {
-          const list = sessions.filter((s) => s.session_date === d);
+        {WEEKDAYS_MON.map((w, i) => {
+          const list = shown.filter((c) => c.weekday === i).sort((a, b) => a.start_time.localeCompare(b.start_time));
           return (
-            <div key={d} className={`min-h-32 rounded-lg border p-2 ${d === today ? "border-primary bg-primary/5" : "border-border bg-card"}`}>
-              <div className="mb-2 text-xs font-semibold text-muted-foreground">{WEEKDAYS_MON[i]} {Number(d.slice(8))}</div>
+            <div key={w} className={`min-h-32 rounded-lg border p-2 ${i === todayWd ? "border-primary bg-primary/5" : "border-border bg-card"}`}>
+              <div className="mb-2 text-xs font-semibold text-muted-foreground">{w}</div>
               <div className="space-y-1.5">
-                {list.map((s) => <SessionChip key={s.id} s={s} onClick={() => setOpen(s)} />)}
+                {list.map((c) => (
+                  <button key={c.id} type="button" onClick={() => setEdit(c)}
+                    className={`block w-full rounded-md border px-2 py-1 text-left text-xs hover:shadow ${c.conflicts.length ? "border-red-300 bg-red-50 dark:bg-red-950/40" : "border-blue-200 bg-blue-50 dark:border-blue-900 dark:bg-blue-950/40"}`}>
+                    <div className="font-semibold">{c.start_time}–{c.end_time}</div>
+                    <div>{c.label}</div>
+                    <div className="text-muted-foreground">{c.teacher_name}{c.room_name && ` · ${c.room_name}`}</div>
+                    {c.conflicts.length > 0 && <div className="font-semibold text-red-700" title={c.conflicts.join("\n")}>⚠ ชนกัน</div>}
+                  </button>
+                ))}
                 {!list.length && <div className="text-xs text-muted-foreground">-</div>}
               </div>
             </div>
@@ -94,64 +87,50 @@ export default function SchedulePage() {
         })}
       </div>
 
-      <h2 className="pt-2 text-lg font-semibold">Regular classes <span className="text-sm font-normal text-muted-foreground">(สร้างคาบให้อัตโนมัติทุกสัปดาห์)</span></h2>
-      <Card>
+      <h2 className="no-print pt-2 text-lg font-semibold">Classes</h2>
+      <Card className="no-print">
         <CardContent className="p-0">
           <Table>
-            <THead><tr><Th>Class</Th><Th>Day / time</Th><Th>Teacher</Th><Th>Room</Th><Th>Period</Th><Th>Student</Th><Th></Th></tr></THead>
+            <THead><tr><Th>Class</Th><Th>Day / time</Th><Th>Teacher</Th><Th>Room</Th><Th>Period</Th><Th></Th></tr></THead>
             <TBody>
               {classes.map((c) => (
-                <tr key={c.id}>
+                <tr key={c.id} className={c.end_date && c.end_date < today ? "opacity-60" : ""}>
                   <Td className="font-semibold">{c.label}{c.name && <div className="text-xs font-normal text-muted-foreground">{c.course_name}</div>}</Td>
                   <Td>{WEEKDAYS_MON[c.weekday]} {c.start_time}–{c.end_time}</Td>
                   <Td>{c.teacher_name}</Td>
                   <Td>{c.room_name ?? "-"}</Td>
                   <Td className="text-xs">{fmtThaiDate(c.start_date)} – {c.end_date ? fmtThaiDate(c.end_date) : "ไม่กำหนด"}</Td>
-                  <Td>{c.student_count}</Td>
-                  <Td><Button size="sm" variant="ghost" onClick={() => setEditClass(c)}><Pencil className="h-4 w-4" />Edit</Button></Td>
+                  <Td className="whitespace-nowrap text-right">
+                    <Button size="sm" variant="ghost" onClick={() => setEdit(c)}><Pencil className="h-4 w-4" />Edit</Button>
+                    <Button size="sm" variant="ghost" className="text-destructive" aria-label={`Delete ${c.label}`}
+                      onClick={async () => { if (await remove(`/api/classes/${c.id}`, "class", c.label)) void load(); }}>
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  </Td>
                 </tr>
               ))}
-              {!classes.length && <tr><Td colSpan={7} className="text-center text-muted-foreground">ยังไม่มีคลาส</Td></tr>}
+              {!classes.length && <tr><Td colSpan={6} className="text-center text-muted-foreground">ยังไม่มีคลาส</Td></tr>}
             </TBody>
           </Table>
         </CardContent>
       </Card>
-      <p className="text-xs text-muted-foreground">นักเรียนจะอยู่ในคลาสเมื่อกำหนด “คลาสประจำ” ให้แพ็กเกจของเขาที่หน้านักเรียน</p>
 
-      {open && <SessionDialog session={open} teachers={teachers} rooms={rooms} onClose={() => setOpen(null)} onSaved={refresh} />}
-      {editClass && (
-        <ClassDialog cls={editClass === "new" ? null : editClass} courses={courses} teachers={teachers} rooms={rooms}
-          onClose={() => setEditClass(null)} onSaved={refresh} />
+      {edit && (
+        <ClassDialog cls={edit === "new" ? null : edit} courses={courses} teachers={teachers} rooms={rooms}
+          onClose={() => setEdit(null)} onSaved={() => { setEdit(null); void load(); }} />
       )}
-      {newSession && <OneOffDialog classes={classes} teachers={teachers} rooms={rooms} onClose={() => setNewSession(false)} onSaved={refresh} />}
     </div>
-  );
-}
-
-function SessionChip({ s, onClick }: { s: ClassSession; onClick?: () => void }) {
-  const cancelled = s.status === "cancelled";
-  const tone = cancelled
-    ? "border-dashed border-border bg-muted text-muted-foreground"
-    : s.conflicts.length ? "border-red-300 bg-red-50" : "border-blue-200 bg-blue-50";
-  return (
-    <button type="button" onClick={onClick} className={`block w-full rounded-md border px-2 py-1 text-left text-xs hover:shadow ${tone}`}>
-      <div className={`font-semibold ${cancelled ? "line-through" : ""}`}>{s.start_time}–{s.end_time}</div>
-      <div className={cancelled ? "line-through" : ""}>{s.label}</div>
-      <div className="text-muted-foreground">{s.teacher_name}{s.room_name && ` · ${s.room_name}`}</div>
-      {cancelled && <div className="font-semibold">Cancel</div>}
-      {s.conflicts.length > 0 && !cancelled && <div className="font-semibold text-red-700">⚠ ชนกัน</div>}
-      {s.note && <div className="italic text-muted-foreground">{s.note}</div>}
-    </button>
   );
 }
 
 function ClassDialog({ cls, courses, teachers, rooms, onClose, onSaved }: {
   cls: SchoolClass | null; courses: Course[]; teachers: Teacher[]; rooms: Room[]; onClose: () => void; onSaved: () => void;
 }) {
+  const { toast } = useFeedback();
   const [f, setF] = useState({
     name: cls?.name ?? "",
-    course_id: String(cls?.course_id ?? courses.find((c) => c.is_active)?.id ?? ""),
-    teacher_id: String(cls?.teacher_id ?? teachers.find((t) => t.is_active)?.id ?? ""),
+    course_id: cls ? String(cls.course_id) : "",
+    teacher_id: cls ? String(cls.teacher_id) : "",
     room_id: String(cls?.room_id ?? ""),
     weekday: String(cls?.weekday ?? 0),
     start_time: cls?.start_time ?? "16:00",
@@ -159,18 +138,31 @@ function ClassDialog({ cls, courses, teachers, rooms, onClose, onSaved }: {
     start_date: cls?.start_date ?? todayBkk(),
     end_date: cls?.end_date ?? "",
   });
+  const [errs, setErrs] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
+  const set = (k: keyof typeof f, v: string) => { setF((p) => ({ ...p, [k]: v })); setErrs((p) => ({ ...p, [k]: "" })); };
+  // picking a course suggests its usual teacher
+  const pickCourse = (id: string) => {
+    const c = courses.find((x) => String(x.id) === id);
+    setF((p) => ({ ...p, course_id: id, teacher_id: p.teacher_id || (c?.teacher_id ? String(c.teacher_id) : "") }));
+    setErrs((p) => ({ ...p, course_id: "" }));
+  };
   async function submit(e: FormEvent) {
     e.preventDefault();
     setError("");
+    const missing = checkRequired(f, { course_id: "คอร์ส", teacher_id: "ครู", start_time: "เวลาเริ่ม", end_time: "เวลาเลิก" });
+    if (f.start_time && f.end_time && f.end_time <= f.start_time) missing.end_time = "เวลาเลิกต้องหลังเวลาเริ่ม";
+    setErrs(missing);
+    if (Object.keys(missing).length) return;
     const body = {
       name: f.name || null, teacher_id: Number(f.teacher_id), room_id: f.room_id ? Number(f.room_id) : null,
       weekday: Number(f.weekday), start_time: f.start_time, end_time: f.end_time,
-      start_date: f.start_date, end_date: f.end_date || null,
+      start_date: f.start_date || null, end_date: f.end_date || null,
     };
     try {
       if (cls) await api(`/api/classes/${cls.id}`, { method: "PATCH", json: body });
       else await api("/api/classes", { method: "POST", json: { ...body, course_id: Number(f.course_id) } });
+      toast(cls ? "Saved" : "เพิ่มคลาสแล้ว");
       onSaved();
     } catch (err) {
       setError((err as Error).message);
@@ -180,114 +172,48 @@ function ClassDialog({ cls, courses, teachers, rooms, onClose, onSaved }: {
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{cls ? "แก้ไขคลาสประจำ" : "เพิ่มคลาสประจำ"}</DialogTitle>
-          <DialogDescription>
-            {cls ? "มีผลกับคาบที่ยังไม่ถูกสร้าง ส่วนคาบที่มีในปฏิทินแล้วให้แก้ทีละคาบ" : "ระบบจะสร้างคาบให้ทุกสัปดาห์ตามวันและเวลานี้"}
-          </DialogDescription>
+          <DialogTitle>{cls ? "Edit class" : "Add class"}</DialogTitle>
+          <DialogDescription>ใช้แสดงในตารางเท่านั้น ไม่มีผลกับการเช็คชื่อหรือการตัดชั่วโมง</DialogDescription>
         </DialogHeader>
-        <form onSubmit={submit} className="grid gap-3 sm:grid-cols-2">
-          <Field label="คอร์ส">
-            <Select value={f.course_id} disabled={!!cls} onChange={(e) => setF({ ...f, course_id: e.target.value })}>
+        <form onSubmit={submit} noValidate className="grid gap-3 sm:grid-cols-2">
+          <RequiredNote />
+          <Field label="Course" required error={errs.course_id} className="sm:col-start-1">
+            <Select value={f.course_id} disabled={!!cls} aria-invalid={!!errs.course_id} onChange={(e) => pickCourse(e.target.value)}>
+              <option value="">— เลือกคอร์ส —</option>
               {courses.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </Select>
           </Field>
-          <Field label="Class name (optional)">
-            <Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="เช่น คณิต ม.2 กลุ่มเย็น" />
+          <Field label="Class name">
+            <Input value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="เช่น คณิต ม.2 กลุ่มเย็น" />
           </Field>
-          <Field label="Teacher">
-            <Select value={f.teacher_id} onChange={(e) => setF({ ...f, teacher_id: e.target.value })}>
+          <Field label="Teacher" required error={errs.teacher_id}>
+            <Select value={f.teacher_id} aria-invalid={!!errs.teacher_id} onChange={(e) => set("teacher_id", e.target.value)}>
+              <option value="">— เลือกครู —</option>
               {teachers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </Select>
           </Field>
           <Field label="Room">
-            <Select value={f.room_id} onChange={(e) => setF({ ...f, room_id: e.target.value })}>
+            <Select value={f.room_id} onChange={(e) => set("room_id", e.target.value)}>
               <option value="">-</option>
               {rooms.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
             </Select>
           </Field>
-          <Field label="Day">
-            <Select value={f.weekday} onChange={(e) => setF({ ...f, weekday: e.target.value })}>
+          <Field label="Day" required>
+            <Select value={f.weekday} onChange={(e) => set("weekday", e.target.value)}>
               {WEEKDAYS_MON.map((w, i) => <option key={w} value={i}>{w}</option>)}
             </Select>
           </Field>
           <div className="grid grid-cols-2 gap-2">
-            <Field label="Start"><Input type="time" value={f.start_time} onChange={(e) => setF({ ...f, start_time: e.target.value })} /></Field>
-            <Field label="End"><Input type="time" value={f.end_time} onChange={(e) => setF({ ...f, end_time: e.target.value })} /></Field>
+            <Field label="Start" required error={errs.start_time}><Input type="time" value={f.start_time} onChange={(e) => set("start_time", e.target.value)} /></Field>
+            <Field label="End" required error={errs.end_time}><Input type="time" value={f.end_time} aria-invalid={!!errs.end_time} onChange={(e) => set("end_time", e.target.value)} /></Field>
           </div>
-          <Field label="Start date"><Input type="date" value={f.start_date} onChange={(e) => setF({ ...f, start_date: e.target.value })} /></Field>
-          <Field label="End date (optional)"><Input type="date" value={f.end_date} onChange={(e) => setF({ ...f, end_date: e.target.value })} /></Field>
-          {!teachers.length && <p className="text-sm text-destructive sm:col-span-2">ยังไม่มีรายชื่อครู เพิ่มที่หน้า “ครู / ห้อง” ก่อน</p>}
+          <Field label="From date"><DateInput value={f.start_date} onChange={(v) => set("start_date", v)} /></Field>
+          <Field label="Until date" hint="ว่าง = ไม่กำหนด"><DateInput value={f.end_date} onChange={(v) => set("end_date", v)} /></Field>
+          {!teachers.length && <p className="text-sm text-destructive sm:col-span-2">ยังไม่มีรายชื่อครู เพิ่มที่หน้า “Teachers & Rooms” ก่อน</p>}
           {error && <p className="text-sm text-destructive sm:col-span-2">{error}</p>}
           <div className="flex justify-end gap-2 sm:col-span-2">
             <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-            <Button type="submit" disabled={!f.teacher_id || !f.course_id}>Save</Button>
-          </div>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function OneOffDialog({ classes, teachers, rooms, onClose, onSaved }: {
-  classes: SchoolClass[]; teachers: Teacher[]; rooms: Room[]; onClose: () => void; onSaved: () => void;
-}) {
-  const [f, setF] = useState({
-    title: "", class_id: "", teacher_id: String(teachers[0]?.id ?? ""), room_id: "",
-    session_date: todayBkk(), start_time: "10:00", end_time: "12:00", note: "",
-  });
-  const [error, setError] = useState("");
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    setError("");
-    try {
-      await api("/api/schedule/sessions", {
-        method: "POST",
-        json: {
-          ...f, title: f.title || null, note: f.note || null, class_id: f.class_id ? Number(f.class_id) : null,
-          teacher_id: Number(f.teacher_id), room_id: f.room_id ? Number(f.room_id) : null,
-        },
-      });
-      onSaved();
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  }
-  return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Add extra / make-up session</DialogTitle>
-          <DialogDescription>คาบครั้งเดียว ไม่ซ้ำทุกสัปดาห์</DialogDescription>
-        </DialogHeader>
-        <form onSubmit={submit} className="grid gap-3 sm:grid-cols-2">
-          <Field label="Session title"><Input value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="เช่น ติวสอบกลางภาค" /></Field>
-          <Field label="ของคลาส (ถ้ามี)">
-            <Select value={f.class_id} onChange={(e) => setF({ ...f, class_id: e.target.value })}>
-              <option value="">- ไม่ผูกคลาส -</option>
-              {classes.map((c) => <option key={c.id} value={c.id}>{c.label} ({WEEKDAYS_MON[c.weekday]})</option>)}
-            </Select>
-          </Field>
-          <Field label="Teacher">
-            <Select value={f.teacher_id} onChange={(e) => setF({ ...f, teacher_id: e.target.value })}>
-              {teachers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-            </Select>
-          </Field>
-          <Field label="Room">
-            <Select value={f.room_id} onChange={(e) => setF({ ...f, room_id: e.target.value })}>
-              <option value="">-</option>
-              {rooms.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-            </Select>
-          </Field>
-          <Field label="Date"><Input type="date" value={f.session_date} onChange={(e) => setF({ ...f, session_date: e.target.value })} /></Field>
-          <div className="grid grid-cols-2 gap-2">
-            <Field label="Start"><Input type="time" value={f.start_time} onChange={(e) => setF({ ...f, start_time: e.target.value })} /></Field>
-            <Field label="End"><Input type="time" value={f.end_time} onChange={(e) => setF({ ...f, end_time: e.target.value })} /></Field>
-          </div>
-          <Field label="Note" className="sm:col-span-2"><Input value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} /></Field>
-          {error && <p className="text-sm text-destructive sm:col-span-2">{error}</p>}
-          <div className="flex justify-end gap-2 sm:col-span-2">
-            <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-            <Button type="submit" disabled={!f.teacher_id}>Save</Button>
+            <Button type="submit">Save</Button>
           </div>
         </form>
       </DialogContent>

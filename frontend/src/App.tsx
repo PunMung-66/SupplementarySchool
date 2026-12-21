@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import {
-  BookOpen, CalendarClock, CalendarRange, GraduationCap, HandCoins, LayoutDashboard, ListChecks, LogOut, Menu, QrCode,
+  BookOpen, CalendarRange, GraduationCap, HandCoins, LayoutDashboard, ListChecks, LogOut, Menu, QrCode,
   Settings, UserCog, Users, Wallet, type LucideIcon,
 } from "lucide-react";
 import { ThemeProvider } from "@/lib/theme";
@@ -18,19 +18,22 @@ import StudentDetailPage from "@/pages/StudentDetailPage";
 import SchedulePage from "@/pages/SchedulePage";
 import TeachersPage from "@/pages/TeachersPage";
 import TimetablePage from "@/pages/TimetablePage";
-import TodayPage from "@/pages/TodayPage";
 import UsersPage from "@/pages/UsersPage";
 import { CheckinRevenuePage, CourseRevenuePage } from "@/pages/ReportsPages";
 import SettingsPage from "@/pages/SettingsPage";
 import TeacherPayPage from "@/pages/TeacherPayPage";
+import { FeedbackProvider } from "@/components/feedback";
+import { SchoolBrand } from "@/components/SchoolBrand";
+import { useUnassignedCount } from "@/lib/unassigned";
 
-type NavItem = { to: string; label: string; icon: LucideIcon };
+type NavItem = { to: string; label: string; icon: LucideIcon; badge?: number };
 
 function Shell() {
   const { user, loading, logout } = useAuth();
   const location = useLocation();
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [location.pathname]);
+  const unassigned = useUnassignedCount(!!user && user.role !== "teacher");
   if (loading) return <div className="p-10 text-center text-muted-foreground">Loading…</div>;
   if (!user) return <LoginPage />;
   const isTeacher = user.role === "teacher";
@@ -42,8 +45,7 @@ function Shell() {
     : [
         { items: [
           { to: "/scan", label: "Check-in", icon: QrCode },
-          { to: "/today", label: "Today's classes", icon: CalendarClock },
-          { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+          { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard, badge: unassigned },
           { to: "/schedule", label: "Schedule", icon: CalendarRange },
         ] },
         { title: "Data", items: [
@@ -67,15 +69,17 @@ function Shell() {
 
   const sidebar = (
     <nav className="flex h-full flex-col gap-4 overflow-y-auto p-3">
-      <div className="px-2 pt-1 text-lg font-bold text-primary">ครูหมวย</div>
+      <SchoolBrand className="px-2 pt-1" textClassName="text-lg leading-tight" />
       {groups.map((g, i) => (
         <div key={i} className="space-y-0.5">
           {g.title && <div className="px-2 pb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{g.title}</div>}
-          {g.items.map(({ to, label, icon: Icon }) => (
+          {g.items.map(({ to, label, icon: Icon, badge }) => (
             <NavLink key={to} to={to}
               className={({ isActive }) => cn("flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium",
                 isActive ? "bg-primary text-primary-foreground" : "text-foreground/80 hover:bg-muted")}>
               <Icon className="h-4 w-4 shrink-0" />{label}
+              {!!badge && <span className="ml-auto rounded-full bg-amber-400 px-1.5 text-xs font-bold text-amber-950"
+                title="เช็คชื่อที่ยังไม่ระบุคอร์ส">{badge}</span>}
             </NavLink>
           ))}
         </div>
@@ -94,7 +98,8 @@ function Shell() {
           <aside className="no-print fixed inset-y-0 left-0 z-40 hidden w-56 border-r border-border bg-card lg:block">{sidebar}</aside>
           <header className="no-print sticky top-0 z-30 flex items-center gap-2 border-b border-border bg-card px-3 py-2 lg:hidden">
             <Button variant="ghost" size="icon" onClick={() => setOpen(true)} aria-label="Open menu"><Menu className="h-5 w-5" /></Button>
-            <span className="font-bold text-primary">ครูหมวย</span>
+            <SchoolBrand imgClassName="h-7" />
+            {!!unassigned && <span className="ml-auto rounded-full bg-amber-400 px-2 text-xs font-bold text-amber-950">{unassigned} ยังไม่ระบุคอร์ส</span>}
           </header>
           {open && (
             <div className="no-print fixed inset-0 z-50 lg:hidden">
@@ -119,7 +124,6 @@ function Shell() {
           <Route path="/students/:id" element={<StudentDetailPage />} />
           <Route path="/courses" element={<CoursesPage />} />
           <Route path="/cards/print" element={<CardPrintPage />} />
-          <Route path="/today" element={<TodayPage />} />
           <Route path="/schedule" element={<SchedulePage />} />
           <Route path="/teachers" element={<TeachersPage />} />
           <Route path="/timetable" element={<TimetablePage />} />
@@ -147,7 +151,9 @@ export default function App() {
   return (
     <ThemeProvider>
       <AuthProvider>
-        <Shell />
+        <FeedbackProvider>
+          <Shell />
+        </FeedbackProvider>
       </AuthProvider>
     </ThemeProvider>
   );

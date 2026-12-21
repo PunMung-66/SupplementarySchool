@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { api } from "./api";
 
-export interface Theme { primary: string; mode: "light" | "dark" }
+export interface Theme { primary: string; mode: "light" | "dark"; logo_url?: string | null; school_name?: string }
 export const DEFAULT_THEME: Theme = { primary: "#4f46e5", mode: "light" };
 export const THEME_PRESETS = ["#4f46e5", "#2563eb", "#0d9488", "#16a34a", "#ea580c", "#e11d48", "#db2777", "#7c3aed", "#0f172a"];
 
@@ -23,7 +23,9 @@ export function applyTheme(t: Theme): void {
   root.classList.toggle("dark", t.mode === "dark");
 }
 
-const ThemeContext = createContext<{ theme: Theme; save: (t: Theme) => Promise<void>; preview: (t: Theme) => void } | null>(null);
+const ThemeContext = createContext<{
+  theme: Theme; save: (t: Theme) => Promise<void>; preview: (t: Theme) => void; reload: () => Promise<void>;
+} | null>(null);
 
 /** The owner picks one theme in Settings; it is stored on the server and applied for everyone. */
 export function ThemeProvider({ children }: { children: ReactNode }) {
@@ -31,15 +33,20 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     try { return JSON.parse(localStorage.getItem("km-theme") ?? "") as Theme; } catch { return DEFAULT_THEME; }
   });
   useEffect(() => { applyTheme(theme); }, [theme]);
-  useEffect(() => {
-    api<Theme>("/api/settings/theme").then((t) => { setTheme(t); localStorage.setItem("km-theme", JSON.stringify(t)); }).catch(() => {});
+  const reload = useCallback(async () => {
+    try {
+      const t = await api<Theme>("/api/settings/theme");
+      setTheme(t);
+      localStorage.setItem("km-theme", JSON.stringify(t));
+    } catch { /* offline: keep the cached theme */ }
   }, []);
+  useEffect(() => { void reload(); }, [reload]);
   const save = useCallback(async (t: Theme) => {
-    const saved = await api<Theme>("/api/settings/theme", { method: "PUT", json: t });
+    const saved = await api<Theme>("/api/settings/theme", { method: "PUT", json: { primary: t.primary, mode: t.mode } });
     setTheme(saved);
     localStorage.setItem("km-theme", JSON.stringify(saved));
   }, []);
-  return <ThemeContext.Provider value={{ theme, save, preview: applyTheme }}>{children}</ThemeContext.Provider>;
+  return <ThemeContext.Provider value={{ theme, save, preview: applyTheme, reload }}>{children}</ThemeContext.Provider>;
 }
 
 export function useTheme() {

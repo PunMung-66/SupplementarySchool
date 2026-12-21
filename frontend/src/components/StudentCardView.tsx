@@ -1,20 +1,21 @@
 import type { Student } from "@/lib/api";
+import { useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
-
-export const SCHOOL_NAME = "รร.สอนพิเศษครูหมวย";
 
 /** Credit-card sized (85.6 × 54 mm) student card rendered in HTML so Thai text shapes correctly. */
 export function StudentCardView({ student, className }: { student: Student; className?: string }) {
   const card = student.active_card;
+  const { theme } = useTheme();
+  const school = theme.school_name || "รร.สอนพิเศษครูหมวย";
   return (
     <div
       className={cn("relative flex flex-col overflow-hidden rounded-[3mm] border border-slate-200 bg-card text-foreground", className)}
       style={{ width: "85.6mm", height: "54mm", printColorAdjust: "exact", WebkitPrintColorAdjust: "exact" }}
     >
       <div className="flex items-center gap-[2mm] bg-primary px-[3mm] py-[1.6mm] text-white" style={{ borderBottom: "0.8mm solid #ec4899" }}>
-        <img src="/logo.png" alt="logo" className="h-[8mm] w-[8mm] rounded-full" />
+        {theme.logo_url && <img src={theme.logo_url} alt="" className="h-[8mm] max-w-[16mm] rounded-[1mm] bg-white object-contain p-[0.3mm]" />}
         <div className="leading-tight">
-          <div className="text-[3.4mm] font-bold">{SCHOOL_NAME}</div>
+          <div className="text-[3.4mm] font-bold">{school}</div>
           <div className="text-[2.1mm] text-blue-100">บัตรประจำตัวนักเรียน · STUDENT CARD</div>
         </div>
       </div>

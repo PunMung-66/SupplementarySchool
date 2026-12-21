@@ -25,9 +25,39 @@ export function todayBkk(now: Date = new Date()): string {
 export const THAI_MONTHS = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"];
 export const THAI_WEEKDAYS = ["อา", "จ", "อ", "พ", "พฤ", "ศ", "ส"];
 
-export function fmtThaiDate(d: string): string {
-  const [y, m, day] = d.split("-").map(Number);
-  return `${day} ${THAI_MONTHS[m - 1]} ${y + 543}`;
+/** "2026-12-21" -> "21/12/2569" (DD/MM/YYYY, Buddhist year) — the one date format used everywhere. */
+export function fmtThaiDate(d: string | null | undefined): string {
+  if (!d) return "-";
+  const [y, m, day] = d.slice(0, 10).split("-").map(Number);
+  if (!y || !m || !day) return "-";
+  return `${String(day).padStart(2, "0")}/${String(m).padStart(2, "0")}/${y + 543}`;
+}
+
+/** ISO timestamp (UTC) -> Bangkok date in DD/MM/YYYY (Buddhist year). */
+export function fmtDateOf(iso: string | null | undefined): string {
+  return iso ? fmtThaiDate(todayBkk(new Date(iso))) : "-";
+}
+
+/** ISO timestamp -> "21/12/2569 16:05". */
+export function fmtDateTime(iso: string | null | undefined): string {
+  return iso ? `${fmtDateOf(iso)} ${fmtTime(iso)}` : "-";
+}
+
+/** Parse what staff type: "21/12/2569", "21/12/2026", "21-12-69", "2026-12-21" -> "2026-12-21" (or null).
+ *  Years above 2400 are Buddhist; two-digit years are Buddhist (69 -> 2569). */
+export function parseThaiDate(text: string): string | null {
+  const t = text.trim();
+  let d: number, m: number, y: number;
+  const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(t);
+  const dmy = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2}|\d{4})$/.exec(t);
+  if (iso) [y, m, d] = [Number(iso[1]), Number(iso[2]), Number(iso[3])];
+  else if (dmy) [d, m, y] = [Number(dmy[1]), Number(dmy[2]), Number(dmy[3])];
+  else return null;
+  if (y < 100) y += 2500;
+  if (y > 2400) y -= 543;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
+  return dt.toISOString().slice(0, 10);
 }
 
 /** Month grid: leading nulls for weekday offset (Sunday first), then YYYY-MM-DD strings. */

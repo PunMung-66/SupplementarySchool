@@ -46,13 +46,15 @@ def test_list_search(client, make_course, teacher):
 
 def test_report_tables(client, clock, teacher, make_class, make_course, make_student, sell):
     t = teacher("Ben", pay_type="hour", pay_rate=200)
-    c = make_course(name="คณิต", price=3000, amount=10)  # 300 / session
-    cls = make_class(t["id"], course_id=c["id"], start="16:00", end="18:00")
+    c = make_course(name="คณิต", price=3000, amount=10, teacher_id=t["id"])  # 300 / session
     a, b = make_student(nickname="เอญ่า"), make_student(nickname="เหนือ")
     clock.set(2026, 12, 1, 3, 0)
-    sell(a["id"], c["id"], class_id=cls["id"])
-    sell(b["id"], c["id"], class_id=cls["id"], paid_now=0)
+    sell(a["id"], c["id"])
+    sell(b["id"], c["id"], paid_now=0)
     clock.set(2026, 12, 21, 9, 0)  # Monday 16:00
+    for s in (a, b):
+        client.post("/api/scan", json={"student_id": s["id"]})
+    clock.advance(hours=2)
     for s in (a, b):
         client.post("/api/scan", json={"student_id": s["id"]})
     client.post("/api/attendance", json={"student_id": a["id"], "attend_date": "2026-12-20", "no_package": True,
@@ -65,9 +67,14 @@ def test_report_tables(client, clock, teacher, make_class, make_course, make_stu
     assert len(client.get("/api/reports/checkins", params={**rng, "q": "เหนือ"}).json()["rows"]) == 1
     by = client.get("/api/reports/by-course", params=rng).json()
     math = next(r for r in by["rows"] if r["course"] == "คณิต")
-    assert (math["students"], math["checkins"], math["sessions"], math["hours"]) == (2, 2, 1, 2)
-    assert (math["earned"], math["teacher_pay"], math["net"]) == (600, 400, 200)
-    assert (by["total"]["earned"], by["total"]["net"], by["total"]["students"]) == (850, 450, 2)
+    assert (math["students"], math["checkins"], math["hours"]) == (2, 2, 4)  # 2 students x 2 h, paid per student
+    assert (math["earned"], math["teacher_pay"], math["net"]) == (600, 800, -200)
+    # the 20 Dec visit had no teacher given, so it took the teacher of her last check-in (Ben, 1 h)
+    assert (by["total"]["earned"], by["total"]["net"], by["total"]["students"]) == (850, -150, 2)
+    import io
+    from openpyxl import load_workbook
+    ws = load_workbook(io.BytesIO(client.get("/api/reports/checkins.xlsx", params=rng).content)).active
+    assert ws["A4"].value == "20/12/2569"  # DD/MM/YYYY with the Buddhist year
     for path in ("by-course.xlsx", "checkins.xlsx"):
         x = client.get(f"/api/reports/{path}", params=rng)
         assert x.status_code == 200 and x.content[:2] == b"PK"
@@ -76,7 +83,7 @@ def test_report_tables(client, clock, teacher, make_class, make_course, make_stu
 def test_theme_settings(app, client, make_user):
     assert client.get("/api/settings/theme").json()["mode"] == "light"
     r = client.put("/api/settings/theme", json={"primary": "#E11D48", "mode": "dark"})
-    assert r.status_code == 200 and r.json() == {"primary": "#e11d48", "mode": "dark"}
+    assert r.status_code == 200 and (r.json()["primary"], r.json()["mode"], r.json()["logo_url"]) == ("#e11d48", "dark", None)
     assert client.put("/api/settings/theme", json={"primary": "red"}).status_code == 422
     make_user("staff1", "staff")
     staff = TestClient(app)
@@ -93,3 +100,49 @@ def test_dashboard_day_search(client, clock, make_student):
     day = client.get("/api/dashboard/day", params={"day": "2026-12-21", "q": "เอญ"}).json()
     assert [r["student_nickname"] for r in day["records"]] == ["เอญ่า"]
     assert day["present"] == 2  # counts stay for the whole day
+
+
+def test_logo_upload_and_delete(app, client, make_user, tmp_path, monkeypatch):
+    import io
+    from PIL import Image
+    from app.config import settings
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    buf = io.BytesIO()
+    Image.new("RGBA", (1200, 600), (255, 0, 0, 255)).save(buf, "PNG")
+    r = client.put("/api/settings/logo", files={"file": ("logo.png", buf.getvalue(), "image/png")})
+    assert r.status_code == 200 and r.json()["logo_url"].startswith("/api/settings/logo?v=")
+    img = TestClient(app).get("/api/settings/logo")  # public
+    assert img.status_code == 200 and img.headers["content-type"] == "image/png"
+    assert Image.open(io.BytesIO(img.content)).size == (600, 300)  # shrunk
+    bad_svg = b'<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"></svg>'
+    assert client.put("/api/settings/logo", files={"file": ("x.svg", bad_svg, "image/svg+xml")}).status_code == 422
+    assert client.put("/api/settings/logo", files={"file": ("x.txt", b"hello", "text/plain")}).status_code == 422
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>'
+    assert client.put("/api/settings/logo", files={"file": ("l.svg", svg, "image/svg+xml")}).status_code == 200
+    assert TestClient(app).get("/api/settings/logo").headers["content-type"].startswith("image/svg+xml")
+    make_user("staff9", "staff")
+    staff = TestClient(app)
+    staff.post("/api/auth/login", json={"username": "staff9", "password": "secret123"})
+    assert staff.delete("/api/settings/logo").status_code == 403
+    assert client.delete("/api/settings/logo").json()["logo_url"] is None
+    assert TestClient(app).get("/api/settings/logo").status_code == 404
+
+
+def test_dashboard_course_board_and_filter(client, clock, teacher, make_course, make_student, sell):
+    t = teacher("หมวย")
+    math = make_course(name="คณิต", amount=3, teacher_id=t["id"])
+    eng = make_course(name="อังกฤษ")
+    a, b = make_student(nickname="เอ"), make_student(nickname="บี")
+    sell(a["id"], math["id"], paid_now=0)
+    sell(b["id"], eng["id"])
+    clock.set(2026, 12, 21, 9, 0)
+    for s in (a, b):
+        client.post("/api/scan", json={"student_id": s["id"]})
+    board = {r["course_name"]: r for r in client.get("/api/dashboard/courses").json()}
+    assert (board["คณิต"]["active_students"], board["คณิต"]["checkins_today"], board["คณิต"]["low"],
+            board["คณิต"]["unpaid"], board["คณิต"]["teacher_name"]) == (1, 1, 1, 1, "หมวย")
+    assert board["อังกฤษ"]["checkins_month"] == 1
+    day = client.get("/api/dashboard/day", params={"day": "2026-12-21", "course_id": math["id"]}).json()
+    assert [r["student_nickname"] for r in day["records"]] == ["เอ"]
+    month = client.get("/api/dashboard/month", params={"year": 2026, "month": 12, "course_id": eng["id"]}).json()
+    assert month["total_present"] == 1

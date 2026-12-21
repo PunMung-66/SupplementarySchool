@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { FileSpreadsheet, Printer } from "lucide-react";
 import { presetRange, RANGE_LABEL, type RangePreset } from "@/lib/range";
 import { Button } from "@/components/ui/button";
-import { Input, Select } from "@/components/ui/input";
+import { DateInput, Select } from "@/components/ui/input";
 import { SearchBox } from "@/components/SearchBox";
 
 /** Date range (presets or custom) + search + Excel / print, shared by every report table. */
@@ -25,9 +25,9 @@ export function ReportToolbar({ range, onSearch, excelUrl, searchPlaceholder }: 
       </Select>
       {preset === "custom" && (
         <>
-          <Input type="date" value={custom[0]} onChange={(e) => e.target.value && setCustom([e.target.value, custom[1]])} className="w-40" aria-label="From" />
+          <DateInput value={custom[0]} onChange={(v) => v && setCustom([v, custom[1]])} className="w-40" />
           <span className="text-muted-foreground">–</span>
-          <Input type="date" value={custom[1]} onChange={(e) => e.target.value && setCustom([custom[0], e.target.value])} className="w-40" aria-label="To" />
+          <DateInput value={custom[1]} onChange={(v) => v && setCustom([custom[0], v])} className="w-40" />
         </>
       )}
       <div className="ml-auto flex gap-2">

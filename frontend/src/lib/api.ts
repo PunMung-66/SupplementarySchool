@@ -15,10 +15,17 @@ export interface Attendance {
   student_code: string | null; student_nickname: string | null; student_name: string | null;
   enrollment_id: number | null; makeup_for_id: number | null; session_id: number | null; teacher_id: number | null;
   course_name: string | null; quota_unit: QuotaUnit | null; quota_remaining: number | null; quota_status: PackageStatus | null;
+  /** true = "pay per visit" (no package, a fee instead) */
+  pay_per_visit: boolean;
+  /** present, no course and not pay-per-visit yet: staff still has to pick */
+  unassigned: boolean;
+  teacher_name: string | null;
 }
 export interface ScanResult {
   action: "check_in" | "check_out" | "duplicate" | "already_checked_out";
   message: string; student: Student; attendance: Attendance; quota: Enrollment | null; warnings: string[];
+  /** the student's usable courses today (for the course picker) */
+  options: Enrollment[];
 }
 export interface DaySummary { date: string; present: number; leave: number; absent: number; forgot_checkout: number }
 export interface MonthSummary { year: number; month: number; days: DaySummary[]; total_present: number }
@@ -34,7 +41,9 @@ export type PackageStatus = "active" | "low" | "used_up" | "expired";
 export interface Course {
   id: number; name: string; subject: string | null; level: string | null; price: number;
   quota_unit: QuotaUnit; quota_amount: number; valid_days: number | null; absent_deducts: boolean; is_active: boolean;
+  teacher_id: number | null; teacher_name: string | null;
 }
+export interface RemoveResult { deleted: boolean; archived: boolean; message: string }
 export interface Enrollment {
   id: number; student_id: number; course_id: number; quota_total: number; price: number;
   purchased_at: string; expires_at: string | null; note: string | null; class_id: number | null; class_label: string | null;
@@ -42,6 +51,7 @@ export interface Enrollment {
   student_code: string | null; student_nickname: string | null;
   unit_price: number; paid_total: number; refunded: number; outstanding: number; pay_status: PayStatus;
   paid_units: number; uncovered_units: number; uncovered_value: number;
+  teacher_id: number | null; teacher_name: string | null; is_archived: boolean;
 }
 export type PayStatus = "paid" | "partial" | "unpaid";
 export const PAY_STATUS: Record<PayStatus, { label: string; variant: "success" | "warning" | "danger" }> = {
@@ -90,25 +100,14 @@ export interface SchoolClass {
   id: number; name: string | null; course_id: number; teacher_id: number; room_id: number | null; weekday: number;
   start_time: string; end_time: string; start_date: string; end_date: string | null;
   label: string; course_name: string; teacher_name: string; room_name: string | null; student_count: number;
+  conflicts: string[];
 }
-export interface ClassSession {
-  id: number; class_id: number | null; teacher_id: number; room_id: number | null; session_date: string;
-  start_time: string; end_time: string; status: "normal" | "cancelled"; title: string | null; note: string | null;
-  label: string; course_name: string | null; teacher_name: string; room_name: string | null; conflicts: string[];
+export interface CourseBoardRow {
+  course_id: number | null; course_name: string; teacher_name: string | null;
+  active_students: number; checkins_today: number; checkins_month: number; hours_month: number;
+  low: number; used_up_or_expired: number; unpaid: number;
 }
-export type RosterStatus = "present" | "leave" | "absent" | "not_yet" | "missing";
-export interface RosterStudent {
-  student_id: number; student_code: string; nickname: string; expected: boolean; status: RosterStatus;
-  attendance_id: number | null; check_in_at: string | null; check_out_at: string | null;
-}
-export interface SessionRoster { session: ClassSession; students: RosterStudent[]; expected_count: number; present_count: number; missing_count: number }
-export const ROSTER_LABEL: Record<RosterStatus, { label: string; variant: "success" | "warning" | "danger" | "muted" }> = {
-  present: { label: "มาแล้ว", variant: "success" },
-  leave: { label: "ลา", variant: "warning" },
-  absent: { label: "ขาด", variant: "danger" },
-  not_yet: { label: "ยังไม่มา", variant: "muted" },
-  missing: { label: "ไม่มา", variant: "danger" },
-};
+export interface SchoolSettings { visit_rate: number }
 
 export interface RevenueLine {
   date: string; kind: "payment" | "fee" | "refund"; amount: number; student_id: number; student_code: string; nickname: string;
@@ -120,16 +119,17 @@ export interface Revenue extends ProfitFields {
   start: string; end: string; payments: number; fees: number; refunds: number; net: number; outstanding: number;
   by_day: RevenueGroup[]; by_course: RevenueGroup[]; by_teacher: RevenueGroup[]; lines: RevenueLine[]; debtors: Outstanding[];
 }
+/** One line per check-in the teacher taught. */
 export interface PayLine {
-  date: string; kind: "session" | "private"; label: string; course_name: string | null; paid: boolean; start_time: string | null; end_time: string | null;
-  students_present: number; hours: number; amount: number; session_id: number | null; attendance_id: number | null; note: string | null;
+  date: string; attendance_id: number; student_id: number; student_code: string; nickname: string; course_name: string | null;
+  check_in: string | null; check_out: string | null; hours: number | null; amount: number; note: string | null; paid: boolean;
 }
 export interface PayAdjustment {
   id: number; teacher_id: number; year: number; month: number; amount: number; reason: string; created_by_name: string | null;
   created_at: string; voided_at: string | null; voided_by_name: string | null; void_reason: string | null;
 }
 export interface TeacherPay {
-  teacher_id: number; name: string; pay_type: "hour" | "session"; pay_rate: number; sessions: number; hours: number;
+  teacher_id: number; name: string; pay_type: "hour" | "session"; pay_rate: number; checkins: number; hours: number;
   base: number; adjustments_total: number; total: number; lines: PayLine[]; adjustments: PayAdjustment[];
 }
 export interface PayReport { year: number; month: number; until: string; teachers: TeacherPay[]; total: number }
@@ -143,7 +143,7 @@ export interface MoneySummary {
 }
 export const REVENUE_KIND: Record<RevenueLine["kind"], string> = { payment: "รับชำระค่าคอร์ส", fee: "ค่าเรียนรายครั้ง", refund: "คืนเงิน" };
 export interface CourseRevenueRow {
-  course: string; students: number; checkins: number; sessions: number; hours: number; earned: number; teacher_pay: number; net: number;
+  course: string; students: number; checkins: number; hours: number; earned: number; teacher_pay: number; net: number;
 }
 export interface CourseRevenue { start: string; end: string; rows: CourseRevenueRow[]; total: CourseRevenueRow }
 export interface CheckinRow {
@@ -193,5 +193,5 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
 export const STATUS_LABEL: Record<AttStatus, string> = { present: "มาเรียน", leave: "ลา", absent: "ขาด" };
 export const FIELD_LABEL: Record<string, string> = {
   status: "สถานะ", check_in_at: "เวลาเข้า", check_out_at: "เวลาออก", billable_hours: "ชั่วโมงที่คิด", note: "หมายเหตุ",
-  enrollment_id: "แพ็กเกจ", fee: "ค่าเรียน (รายครั้ง)", makeup_for_id: "ชดเชยของวันลา", teacher_id: "ครูผู้สอน",
+  enrollment_id: "คอร์ส", fee: "ค่าเรียน (รายครั้ง)", pay_per_visit: "จ่ายรายครั้ง", makeup_for_id: "ชดเชยของวันลา", teacher_id: "ครูผู้สอน",
 };

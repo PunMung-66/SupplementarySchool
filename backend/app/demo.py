@@ -1,10 +1,12 @@
 """Full demo data for trying the system (`python -m app.cli seed-demo --full`).
 
 Modelled on the school's paper notebook: teachers หมวย / Ben / OTWO / โอม, Thai nicknames, 1-3 hour visits,
-pay-per-visit at 250 baht per hour, a 22-session package, leave / absent / make-up, holidays, a substitute
-teacher, installments and some unpaid balances. October 1 2026 up to yesterday.
+pay-per-visit at 250 baht per hour, a 22-session package, students with two courses, leave / absent / make-up,
+holidays, a substitute teacher, installments and some unpaid balances. October 1 2026 up to yesterday.
+The weekly classes are only the timetable; every visit is a check-in that names its course (or pay-per-visit).
+The last three days keep a few check-ins of two-course students without a course, to show the "unassigned" rows.
 
-Everything is created through the app's own API with a simulated clock, so quota, payments, sessions and
+Everything is created through the app's own API with a simulated clock, so quota, payments, teacher pay and
 reports follow the real rules. It refuses to run on a database that already has students.
 """
 
@@ -26,11 +28,11 @@ HOLIDAYS = {date(2026, 10, 13): "วันนวมินทรมหารา�
 
 TEACHERS = [("หมวย", "session", 450), ("Ben", "hour", 250), ("OTWO", "session", 350), ("โอม", "hour", 200)]
 ROOMS = [("ห้อง A", 8), ("ห้อง B", 8), ("ห้องเล็ก", 3)]
-COURSES = {  # key: (name, subject, level, price, unit, amount)
-    "math5": ("คณิต ป.5 (22 ครั้ง)", "คณิต", "ป.5", 5500, "session", 22),
-    "eng6": ("English ป.6 (10 ครั้ง)", "อังกฤษ", "ป.6", 3500, "session", 10),
-    "sci8": ("วิทย์ ม.2 (20 ชม.)", "วิทย์", "ม.2", 6000, "hour", 20),
-    "math9": ("คณิต ม.3 ตัวต่อตัว (10 ชม.)", "คณิต", "ม.3", 4500, "hour", 10),
+COURSES = {  # key: (name, subject, level, price, unit, amount, usual teacher)
+    "math5": ("คณิต ป.5 (22 ครั้ง)", "คณิต", "ป.5", 5500, "session", 22, "หมวย"),
+    "eng6": ("English ป.6 (10 ครั้ง)", "อังกฤษ", "ป.6", 3500, "session", 10, "Ben"),
+    "sci8": ("วิทย์ ม.2 (20 ชม.)", "วิทย์", "ม.2", 6000, "hour", 20, "OTWO"),
+    "math9": ("คณิต ม.3 ตัวต่อตัว (10 ชม.)", "คณิต", "ม.3", 4500, "hour", 10, "โอม"),
 }
 # key: (course, teacher, room, weekday 0=Mon, start, end)
 CLASSES = {
@@ -54,6 +56,8 @@ STUDENTS = [
     ("ข้าวหอม", "ข้าวหอม นาดี", "ม.2", "sci8_sat", "full"), ("ปั้น", "ปั้นวาด ศิลป์ดี", "ม.3", "math9_sat", "half"),
     ("น้ำใส", "น้ำใส ใจบุญ", "ป.3", None, "full"), ("ขิม", "ขิมทอง เสียงใส", "ม.5", None, "full"),
 ]
+# a second course for some students (they then pick the course at each check-in)
+SECOND = {"ศิลา": "eng6_tue", "มายด์": "math9_sat", "เวฟ": "sci8_sat"}
 
 
 def _utc(day: date, hhmm: str, plus_min: int = 0) -> datetime:
@@ -85,71 +89,77 @@ def seed_full(app, engine, log: Callable[[str], None] = print) -> None:
                 for n, pt, rate in TEACHERS}
     rooms = {n: call("POST", "/api/rooms", json={"name": n, "capacity": cap})["id"] for n, cap in ROOMS}
     courses = {k: call("POST", "/api/courses", json={"name": n, "subject": sub, "level": lv, "price": price,
-                                                     "quota_unit": unit, "quota_amount": amt})
-               for k, (n, sub, lv, price, unit, amt) in COURSES.items()}
+                                                     "quota_unit": unit, "quota_amount": amt, "teacher_id": teachers[t]})
+               for k, (n, sub, lv, price, unit, amt, t) in COURSES.items()}
     classes = {k: call("POST", "/api/classes", json={
         "course_id": courses[co]["id"], "teacher_id": teachers[t], "room_id": rooms[r], "weekday": wd,
         "start_time": st, "end_time": en, "start_date": START.isoformat()})["id"]
         for k, (co, t, r, wd, st, en) in CLASSES.items()}
     log(f"teachers {len(teachers)}, rooms {len(rooms)}, courses {len(courses)}, classes {len(classes)}")
 
+    # packages[(nick, class key)] = the student's current package for that class's course
     students, packages, pay_plan = {}, {}, {}
+    members: dict[str, list[str]] = {}  # class key -> nicknames
     for i, (nick, full, grade, cls, plan) in enumerate(STUDENTS):
         first, last = full.split(" ", 1)
         st = call("POST", "/api/students", json={"nickname": nick, "first_name": first, "last_name": last, "grade": grade,
                                                  "parent_phone": f"08{rnd.randint(10000000, 99999999)}"})
         students[nick] = st
         call("POST", f"/api/students/{st['id']}/card")
-        if cls:
-            course = courses[CLASSES[cls][0]]
+        for j, key in enumerate([k for k in (cls, SECOND.get(nick)) if k]):
+            course = courses[CLASSES[key][0]]
             price = course["price"]
             paid = {"full": price, "half": round(price / 2), "none": 0}[plan]
             clock["now"] = _utc(START, "10:00", i)
-            packages[nick] = call("POST", f"/api/students/{st['id']}/enrollments", json={
-                "course_id": course["id"], "class_id": classes[cls], "paid_now": paid,
-                "payment_method": rnd.choice(["cash", "transfer"]), "purchased_at": f"{START}T10:{i:02d}"})
-            pay_plan[nick] = plan
+            packages[(nick, key)] = call("POST", f"/api/students/{st['id']}/enrollments", json={
+                "course_id": course["id"], "paid_now": paid,
+                "payment_method": rnd.choice(["cash", "transfer"]), "purchased_at": f"{START}T10:{i:02d}:{j:02d}"})
+            pay_plan[(nick, key)] = plan
+            members.setdefault(key, []).append(nick)
+    first_pkg = dict(packages)  # installments are paid on the package that was bought first
     log(f"students {len(students)}, packages {len(packages)}")
 
     today = datetime.now(BKK).date()
     last_day = min(today - timedelta(days=1), date(2026, 12, 31))
-    call("POST", "/api/schedule/generate", json={"start": START.isoformat(), "end": last_day.isoformat()})
-    sessions = call("GET", "/api/schedule/sessions", params={"start": START.isoformat(), "end": (last_day + timedelta(days=14)).isoformat()})
-    for sess in sessions:
-        d = date.fromisoformat(sess["session_date"])
-        if d in HOLIDAYS:
-            call("PATCH", f"/api/schedule/sessions/{sess['id']}", json={"status": "cancelled", "note": f"หยุด {HOLIDAYS[d]}"})
-    # substitute teacher: Ben teaches หมวย's Monday class once
-    sub = next(s for s in sessions if s["session_date"] == "2026-11-16" and s["teacher_id"] == teachers["หมวย"])
-    call("PATCH", f"/api/schedule/sessions/{sub['id']}", json={"teacher_id": teachers["Ben"], "note": "ครูหมวยลา Ben สอนแทน"})
-
-    leaves: dict[str, list[int]] = {}
-    visits = 0
+    leaves: dict[tuple[str, str], list[int]] = {}
+    visits = unassigned = 0
     d = START
     while d <= last_day:
-        clock["now"] = _utc(d, "08:00")
-        for roster in call("GET", "/api/schedule/day", params={"day": d.isoformat()}):
-            sess = roster["session"]
-            for stu in roster["students"]:
-                nick, roll = stu["nickname"], rnd.random()
+        for key, (co, t, _room, wd, st_time, en_time) in CLASSES.items():
+            if d.weekday() != wd or d in HOLIDAYS or d < START:
+                continue
+            # substitute: Ben teaches หมวย's Monday class on 16 Nov (picked on each check-in)
+            sub = teachers["Ben"] if (d == date(2026, 11, 16) and t == "หมวย") else None
+            for nick in members.get(key, []):
+                sid, roll = students[nick]["id"], rnd.random()
+                pkg = packages[(nick, key)]
+                two = nick in SECOND
                 if roll < 0.84:
-                    late = rnd.randint(-10, 10)
-                    clock["now"] = _utc(d, sess["start_time"], late)
-                    call("POST", "/api/scan", json={"student_id": stu["student_id"]})
-                    clock["now"] = _utc(d, sess["end_time"], rnd.randint(0, 15))
-                    call("POST", "/api/scan", json={"student_id": stu["student_id"]})
+                    clock["now"] = _utc(d, st_time, rnd.randint(-10, 10))
+                    body = {"student_id": sid}
+                    # two-course students: staff picks the course on the scan screen — except the last three days
+                    if two and d < last_day - timedelta(days=2):
+                        body["enrollment_id"] = pkg["id"]
+                    if sub:
+                        body["teacher_id"] = sub
+                    rec = call("POST", "/api/scan", json=body)["attendance"]
+                    clock["now"] = _utc(d, en_time, rnd.randint(0, 15))
+                    call("POST", "/api/scan", json={"student_id": sid})
+                    if not two and rec["enrollment_id"] != pkg["id"]:
+                        call("PATCH", f"/api/attendance/{rec['id']}", json={"enrollment_id": pkg["id"]})
+                    unassigned += rec["unassigned"] and two and d >= last_day - timedelta(days=2)
                     visits += 1
                 elif roll < 0.93:
-                    clock["now"] = _utc(d, sess["end_time"], 30)
-                    rec = call("POST", f"/api/schedule/sessions/{sess['id']}/mark",
-                               json={"student_id": stu["student_id"], "status": "leave", "note": "ลา (ผู้ปกครองแจ้ง)"})
-                    leaves.setdefault(nick, []).append(rec["id"])
+                    clock["now"] = _utc(d, en_time, 30)
+                    rec = call("POST", "/api/attendance", json={"student_id": sid, "attend_date": d.isoformat(), "status": "leave",
+                                                               "enrollment_id": pkg["id"], "note": "ลา (ผู้ปกครองแจ้ง)"})
+                    leaves.setdefault((nick, key), []).append(rec["id"])
                 elif roll < 0.97:
-                    clock["now"] = _utc(d, sess["end_time"], 30)
-                    call("POST", f"/api/schedule/sessions/{sess['id']}/mark",
-                         json={"student_id": stu["student_id"], "status": "absent", "note": "ขาด"})
+                    clock["now"] = _utc(d, en_time, 30)
+                    call("POST", "/api/attendance", json={"student_id": sid, "attend_date": d.isoformat(), "status": "absent",
+                                                         "enrollment_id": pkg["id"], "note": "ขาด"})
                 # else: no record at all
-        # Saturday 10:00: pay-per-visit walk-ins with โอม, 250 baht per hour
+        # Saturday 10:00: pay-per-visit walk-ins with โอม (fee = 250 baht/hour, filled in automatically)
         if d.weekday() == 5:
             for nick in ("น้ำใส", "ขิม"):
                 if rnd.random() < 0.7:
@@ -159,39 +169,37 @@ def seed_full(app, engine, log: Callable[[str], None] = print) -> None:
                         "student_id": students[nick]["id"], "attend_date": d.isoformat(), "no_package": True,
                         "teacher_id": teachers["โอม"], "check_in_at": f"{d}T10:00",
                         "check_out_at": (datetime(2000, 1, 1, 10) + timedelta(hours=hours)).strftime(f"{d}T%H:%M"),
-                        "fee": int(250 * hours), "note": "จ่ายรายครั้ง"})
+                        "note": "จ่ายรายครั้ง"})
                     visits += 1
         if d.weekday() == 4:  # Friday (no regular classes): make-up for an earlier leave
-            for nick, ids in leaves.items():
+            for (nick, key), ids in leaves.items():
                 if ids and rnd.random() < 0.5:
                     clock["now"] = _utc(d, "18:30")
                     call("POST", "/api/attendance", json={
-                        "student_id": students[nick]["id"], "attend_date": d.isoformat(), "enrollment_id": packages[nick]["id"],
-                        "makeup_for_id": ids.pop(0), "check_in_at": f"{d}T16:00", "check_out_at": f"{d}T18:00",
-                        "teacher_id": teachers["หมวย"], "note": "ชดเชย"})
+                        "student_id": students[nick]["id"], "attend_date": d.isoformat(), "enrollment_id": packages[(nick, key)]["id"],
+                        "makeup_for_id": ids.pop(0), "check_in_at": f"{d}T16:00", "check_out_at": f"{d}T18:00", "note": "ชดเชย"})
                     visits += 1
         # installments: the second half is paid at the start of November for most "half" plans
         if d == date(2026, 11, 2):
-            for nick, plan in pay_plan.items():
+            for (nick, key), plan in pay_plan.items():
                 if plan == "half" and nick != "บลู":
-                    pkg = packages[nick]
+                    pkg = first_pkg[(nick, key)]
                     clock["now"] = _utc(d, "17:00")
                     call("POST", f"/api/enrollments/{pkg['id']}/payments",
                          json={"amount": pkg["price"] - round(pkg["price"] / 2), "method": "transfer", "note": "งวด 2"})
         # renewals when a package runs out
         if d.weekday() == 6:
-            for nick, pkg in list(packages.items()):
+            for k, pkg in list(packages.items()):
                 now_pkg = call("GET", f"/api/enrollments/{pkg['id']}")
                 if now_pkg["remaining"] <= 0:
                     clock["now"] = _utc(d, "11:00")
                     paid = now_pkg["price"] if rnd.random() < 0.6 else 0
-                    packages[nick] = call("POST", f"/api/students/{students[nick]['id']}/enrollments", json={
-                        "course_id": now_pkg["course_id"], "class_id": now_pkg["class_id"], "paid_now": paid,
-                        "payment_method": "transfer", "note": "ต่อคอร์ส"})
+                    packages[k] = call("POST", f"/api/students/{students[k[0]]['id']}/enrollments", json={
+                        "course_id": now_pkg["course_id"], "paid_now": paid, "payment_method": "transfer", "note": "ต่อคอร์ส"})
         d += timedelta(days=1)
 
     clock["now"] = _utc(date(2026, 11, 30), "18:00")
     call("POST", "/api/reports/teacher-pay/adjustments",
          json={"teacher_id": teachers["Ben"], "year": 2026, "month": 11, "amount": 500, "reason": "โบนัสสอนแทน"})
-    log(f"check-ins {visits}, days {START} .. {last_day}")
+    log(f"check-ins {visits} ({unassigned} still without a course), days {START} .. {last_day}")
     app.dependency_overrides.clear()

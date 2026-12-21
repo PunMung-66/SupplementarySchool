@@ -73,7 +73,7 @@ class StudentBase(BaseModel):
 
 
 class StudentCreate(StudentBase):
-    pass
+    packages: list["EnrollmentCreate"] = []  # optional: courses chosen while creating the student
 
 
 class StudentUpdate(BaseModel):
@@ -120,10 +120,16 @@ class StudentOut(BaseModel):
 
 # ---------- attendance ----------
 class ScanIn(BaseModel):
-    """Either the card's QR token, or a student picked by id / typed student code (check-in without a card)."""
+    """Either the card's QR token, or a student picked by id / typed student code (check-in without a card).
+    The visit is always recorded. Optional: enrollment_id (which course to deduct), no_package (pay-per-visit),
+    teacher_id. Without them: no usable package -> pay-per-visit, one -> that one, several -> course not
+    chosen yet (pick it on the result card or later on the dashboard)."""
     qr_token: str | None = None
     student_id: int | None = None
     student_code: str | None = None
+    enrollment_id: int | None = None
+    no_package: bool = False
+    teacher_id: int | None = None
 
     @model_validator(mode="after")
     def one_of(self) -> "ScanIn":
@@ -146,6 +152,8 @@ class AttendanceOut(BaseModel):
     fee: Hours | None
     note: str | None
     enrollment_id: int | None
+    pay_per_visit: bool = False
+    unassigned: bool = False  # present, no package and not pay-per-visit: course still to choose
     makeup_for_id: int | None
     session_id: int | None = None
     teacher_id: int | None = None
@@ -161,6 +169,7 @@ class AttendanceOut(BaseModel):
     student_code: str | None = None
     student_nickname: str | None = None
     student_name: str | None = None
+    teacher_name: str | None = None
 
 
 class ScanOut(BaseModel):
@@ -170,6 +179,7 @@ class ScanOut(BaseModel):
     attendance: AttendanceOut
     quota: "EnrollmentOut | None" = None
     warnings: list[str] = []
+    options: list["EnrollmentOut"] = []  # the student's usable packages, for the course picker on the result card
 
 
 class ManualAttendanceIn(BaseModel):
@@ -180,11 +190,11 @@ class ManualAttendanceIn(BaseModel):
     check_out_at: datetime | None = None
     billable_hours: Decimal | None = Field(default=None, ge=0, le=24)
     note: str | None = None
-    enrollment_id: int | None = None  # None = pick automatically
+    enrollment_id: int | None = None  # None = pick automatically (one usable package) or leave unassigned
     no_package: bool = False  # True = pay-per-visit, don't link a package
     fee: Decimal | None = Field(default=None, ge=0)
     makeup_for_id: int | None = None
-    teacher_id: int | None = None  # used only when no scheduled session matches (e.g. private lesson)
+    teacher_id: int | None = None  # None = the course's usual teacher (or the one used last time)
 
 
 class AttendanceEditIn(BaseModel):
@@ -195,6 +205,7 @@ class AttendanceEditIn(BaseModel):
     billable_hours: Decimal | None = Field(default=None, ge=0, le=24)
     note: str | None = None
     enrollment_id: int | None = None
+    pay_per_visit: bool | None = None  # True: pay-per-visit (clears the package); False with no package: unassigned
     fee: Decimal | None = Field(default=None, ge=0)
     makeup_for_id: int | None = None
     teacher_id: int | None = None
@@ -261,11 +272,12 @@ class CourseIn(BaseModel):
     subject: str | None = None
     level: str | None = None
     price: Decimal = Field(ge=0)
-    quota_unit: Literal["session", "hour"]
+    quota_unit: Literal["session", "hour"] = "hour"
     quota_amount: Decimal = Field(gt=0, le=10000)
     valid_days: int | None = Field(default=None, gt=0, le=3650)
     absent_deducts: bool = False
     is_active: bool = True
+    teacher_id: int | None = None
 
     _strip = field_validator("subject", "level", mode="before")(_strip_or_none)
 
@@ -280,6 +292,7 @@ class CourseUpdate(BaseModel):
     valid_days: int | None = Field(default=None, gt=0, le=3650)
     absent_deducts: bool | None = None
     is_active: bool | None = None
+    teacher_id: int | None = None
 
 
 class CourseOut(BaseModel):
@@ -294,6 +307,8 @@ class CourseOut(BaseModel):
     valid_days: int | None
     absent_deducts: bool
     is_active: bool
+    teacher_id: int | None = None
+    teacher_name: str | None = None
 
 
 class EnrollmentCreate(BaseModel):
@@ -308,8 +323,10 @@ class EnrollmentCreate(BaseModel):
 
 
 class EnrollmentUpdate(BaseModel):
-    class_id: int | None = None
     note: str | None = None
+    price: Decimal | None = Field(default=None, ge=0)  # agreed price (not below what was paid)
+    expires_on: date | None = None  # last day it can be used (Bangkok); send null to remove the expiry
+    teacher_id: int | None = None  # this student's teacher for the course; null = the course's usual teacher
 
 
 class EnrollmentOut(BaseModel):
@@ -323,6 +340,9 @@ class EnrollmentOut(BaseModel):
     expires_at: UTCDateTime | None
     note: str | None
     class_id: int | None = None
+    teacher_id: int | None = None
+    teacher_name: str | None = None  # this package's teacher, else the course's
+    is_archived: bool = False
     # computed
     class_label: str | None = None
     course_name: str = ""
@@ -432,7 +452,7 @@ class ClassIn(BaseModel):
     weekday: int = Field(ge=0, le=6, description="0=Monday .. 6=Sunday")
     start_time: time
     end_time: time
-    start_date: date
+    start_date: date | None = None  # default: today
     end_date: date | None = None
 
 
@@ -464,84 +484,7 @@ class ClassOut(BaseModel):
     teacher_name: str = ""
     room_name: str | None = None
     student_count: int = 0
-
-
-class SessionIn(BaseModel):
-    """One-off / make-up session (class_id optional)."""
-    class_id: int | None = None
-    title: str | None = None
-    teacher_id: int
-    room_id: int | None = None
-    session_date: date
-    start_time: time
-    end_time: time
-    note: str | None = None
-
-
-class SessionUpdate(BaseModel):
-    teacher_id: int | None = None
-    room_id: int | None = None
-    session_date: date | None = None
-    start_time: time | None = None
-    end_time: time | None = None
-    status: Literal["normal", "cancelled"] | None = None
-    title: str | None = None
-    note: str | None = None
-
-
-class SessionOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-    id: int
-    class_id: int | None
-    teacher_id: int
-    room_id: int | None
-    session_date: date
-    start_time: HHMM
-    end_time: HHMM
-    status: str
-    title: str | None
-    note: str | None
-    label: str = ""
-    course_name: str | None = None
-    teacher_name: str = ""
-    room_name: str | None = None
-    conflicts: list[str] = []
-
-
-class SessionMarkIn(BaseModel):
-    """Mark that a student did not attend this session."""
-    student_id: int
-    status: Literal["absent", "leave"]
-    note: str | None = None
-
-
-class GenerateIn(BaseModel):
-    start: date
-    end: date
-
-
-class GenerateOut(BaseModel):
-    created: int
-
-
-class ExpectedStudent(BaseModel):
-    student_id: int
-    student_code: str
-    nickname: str
-    expected: bool  # enrolled in this class (False = walk-in linked to the session)
-    status: Literal["present", "leave", "absent", "not_yet", "missing"]
-    attendance_id: int | None = None
-    check_in_at: UTCDateTime | None = None
-    check_out_at: UTCDateTime | None = None
-
-
-class SessionRosterOut(BaseModel):
-    session: SessionOut
-    students: list[ExpectedStudent]
-    expected_count: int
-    present_count: int
-    missing_count: int
-
+    conflicts: list[str] = []  # overlapping teacher / room on the same weekday
 
 
 # ---------- phase 4: money reports ----------
@@ -595,19 +538,19 @@ class RevenueOut(BaseModel):
 
 
 class PayLine(BaseModel):
+    """One present check-in with a teacher = one line of teacher pay."""
     date: date
-    kind: Literal["session", "private"]
-    label: str
+    attendance_id: int
+    student_id: int
+    student_code: str
+    nickname: str
     course_name: str | None = None
-    start_time: str | None = None
-    end_time: str | None = None
-    students_present: int
+    check_in: str | None = None  # HH:mm Bangkok
+    check_out: str | None = None
     hours: float
     amount: float
-    session_id: int | None = None
-    attendance_id: int | None = None
     note: str | None = None
-    paid: bool = True  # False: nobody attended -> not paid
+    paid: bool = True  # False: not checked out yet, hours unknown
 
 
 class PayAdjustmentIn(BaseModel):
@@ -663,7 +606,7 @@ class TeacherPayOut(BaseModel):
     name: str
     pay_type: str
     pay_rate: float
-    sessions: int
+    checkins: int  # paid check-in lines
     hours: float
     base: float
     adjustments_total: float
@@ -761,8 +704,7 @@ class CourseRevenueRow(BaseModel):
     course: str
     students: int = 0  # distinct students who checked in
     checkins: int = 0
-    sessions: int = 0  # paid teaching lines (sessions + private lessons)
-    hours: float = 0  # hours taught (paid lines)
+    hours: float = 0  # hours taught (paid check-in lines)
     earned: float = 0  # value of classes taken
     teacher_pay: float = 0
     net: float = 0  # earned - teacher pay
@@ -803,6 +745,36 @@ class CheckinReportOut(BaseModel):
 class ThemeOut(BaseModel):
     primary: str
     mode: Literal["light", "dark"]
+    logo_url: str | None = None  # None = no logo uploaded (show the school name)
+    school_name: str = ""
+
+
+class SchoolSettingsOut(BaseModel):
+    visit_rate: float  # pay-per-visit price per hour (default fee = rate x hours)
+
+
+class SchoolSettingsIn(BaseModel):
+    visit_rate: Decimal = Field(ge=0, le=100000)
+
+
+class RemoveOut(BaseModel):
+    deleted: bool  # really deleted
+    archived: bool  # kept for history, hidden from lists
+    message: str
+
+
+class CourseBoardRow(BaseModel):
+    """Dashboard: one course at a glance."""
+    course_id: int | None  # None = pay-per-visit
+    course_name: str
+    teacher_name: str | None = None
+    active_students: int = 0  # students with a usable package of this course
+    checkins_today: int = 0
+    checkins_month: int = 0
+    hours_month: float = 0
+    low: int = 0  # packages with <= 2 left
+    used_up_or_expired: int = 0
+    unpaid: int = 0  # packages not fully paid
 
 
 class ThemeIn(BaseModel):
@@ -811,4 +783,5 @@ class ThemeIn(BaseModel):
 
 
 ScanOut.model_rebuild()
+StudentCreate.model_rebuild()
 RevenueOut.model_rebuild()

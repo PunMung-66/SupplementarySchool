@@ -10,11 +10,11 @@ Earned (value of classes actually taken), by attend_date:
 - plus pay-per-visit fees
 Profit = earned - teacher pay of the same days; profit per hour = profit / hours taught.
 
-Teacher pay, counting only days up to today:
-- every scheduled session that is not cancelled and where at least one student was present,
-  paid to the session's teacher (so a substitute gets it); sessions nobody attended are listed, not paid
-- every present attendance with a teacher but no session (private lesson), hours = billable_hours
-- pay_type 'session': rate per line; 'hour': hours x rate
+Teacher pay (Phase 7: from check-ins, not from the timetable), counting only days up to today:
+- one line per present check-in that has a teacher; the rule is `pay_for_checkin` (one place):
+  'hour' teachers get billable hours x rate, 'session' teachers get the rate per check-in.
+  So a group of 5 students for 2 hours pays 10 hours (counted per student, like the paper notebook).
+- a check-in without a check-out yet has no hours: listed, paid 0 until fixed
 - plus manual adjustments (bonus / deduction) that are not voided; in the revenue report only for whole months in range
 """
 
@@ -37,7 +37,8 @@ from .money import fifo, summarize, unit_price
 from .search import matches
 from .payments import PaymentService
 from .quota import QuotaService, day_start
-from .schedule import ScheduleService
+from ..models import Teacher
+from ..timeutil import to_local
 
 CENT = Decimal("0.01")
 ZERO = Decimal(0)
@@ -55,9 +56,14 @@ def month_bounds(year: int, month: int) -> tuple[date, date]:
     return date(year, month, 1), date(year, month, calendar.monthrange(year, month)[1])
 
 
-def hours_between(start, end) -> Decimal:
-    minutes = (end.hour * 60 + end.minute) - (start.hour * 60 + start.minute)
-    return (Decimal(minutes) / 60).quantize(CENT, ROUND_HALF_UP)
+def pay_for_checkin(teacher: Teacher, hours: Decimal | None) -> Decimal | None:
+    """THE teacher pay rule for one student's check-in. None = can't be paid yet (no hours known)."""
+    rate = Decimal(teacher.pay_rate)
+    if teacher.pay_type == PayType.session.value:
+        return rate
+    if hours is None:
+        return None
+    return Decimal(hours) * rate
 
 
 class _Acc:
@@ -79,11 +85,10 @@ class _Acc:
 
 
 class ReportService:
-    def __init__(self, reports: ReportRepository, teachers: TeacherRepository, schedule: ScheduleService,
+    def __init__(self, reports: ReportRepository, teachers: TeacherRepository,
                  payments: PaymentRepository | None = None, quota: QuotaService | None = None):
         self.reports = reports
         self.teachers = teachers
-        self.schedule = schedule
         self.payments = payments
         self.quota = quota
 
@@ -109,13 +114,13 @@ class ReportService:
             lines.append(RevenueLine(date=d, kind="payment", amount=money(p.amount), student_id=st.id, student_code=st.student_code,
                                      nickname=st.nickname, course_name=course.name, teacher_name=tname, ref_id=p.id, note=p.note))
             add(d, course.name, tname, "payments", Decimal(p.amount), True)
-        for rec, st, course_name in self.reports.visit_fees(start, end):
+        for rec, st in self.reports.visit_fees(start, end):
             tname = teachers.get(rec.teacher_id)
             lines.append(RevenueLine(date=rec.attend_date, kind="fee", amount=money(rec.fee), student_id=st.id,
-                                     student_code=st.student_code, nickname=st.nickname, course_name=course_name,
+                                     student_code=st.student_code, nickname=st.nickname, course_name=None,
                                      teacher_name=tname, ref_id=rec.id, note=rec.note))
-            add(rec.attend_date, course_name, tname, "fees", Decimal(rec.fee), True)
-            add(rec.attend_date, course_name, tname, "earned", Decimal(rec.fee))  # a paid visit is earned the same day
+            add(rec.attend_date, None, tname, "fees", Decimal(rec.fee), True)
+            add(rec.attend_date, None, tname, "earned", Decimal(rec.fee))  # a paid visit is earned the same day
         for row, enr, st, course, teacher_id in self.reports.refunds(t_from, t_to):
             d, tname = local_date(row.created_at), teachers.get(teacher_id)
             lines.append(RevenueLine(date=d, kind="refund", amount=-money(row.amount), student_id=st.id,
@@ -125,9 +130,9 @@ class ReportService:
         lines.sort(key=lambda x: (x.date, x.kind, x.ref_id))
 
         # earned: units used x unit price
-        for rec, enr, course, st, class_teacher, units in self.reports.earned_rows(start, end):
+        for rec, enr, course, st, units in self.reports.earned_rows(start, end):
             value = units * unit_price(enr.price, enr.quota_total)
-            add(rec.attend_date, course.name, teachers.get(rec.teacher_id or class_teacher), "earned", value)
+            add(rec.attend_date, course.name, teachers.get(rec.teacher_id or course.teacher_id), "earned", value)
 
         # teacher pay + hours taught for the same days (up to today)
         until = min(end, local_date(now))
@@ -189,21 +194,21 @@ class ReportService:
         self._check_range(start, end)
         teachers = self.reports.teacher_names()
         earned = self.reports.earned_rows(start, end)
-        states = self._coverage_states({enr.id for _, enr, _, _, _, _ in earned})
+        states = self._coverage_states({enr.id for _, enr, _, _, _ in earned})
         rows: list[CheckinRow] = []
-        for rec, enr, course, st, class_teacher, units in earned:
+        for rec, enr, course, st, units in earned:
             rows.append(CheckinRow(
                 attendance_id=rec.id, date=rec.attend_date, student_id=st.id, student_code=st.student_code,
                 nickname=st.nickname, course_name=course.name, kind="package",
-                teacher_name=teachers.get(rec.teacher_id or class_teacher),
+                teacher_name=teachers.get(rec.teacher_id),
                 hours=float(rec.billable_hours) if rec.billable_hours is not None else None,
                 units=float(units), unit=course.quota_unit, amount=money(units * unit_price(enr.price, enr.quota_total)),
                 pay_state=states.get(rec.id, "paid"),
             ))
-        for rec, st, course_name in self.reports.visit_fees(start, end):
+        for rec, st in self.reports.visit_fees(start, end):
             rows.append(CheckinRow(
                 attendance_id=rec.id, date=rec.attend_date, student_id=st.id, student_code=st.student_code,
-                nickname=st.nickname, course_name=course_name or NO_COURSE, kind="visit",
+                nickname=st.nickname, course_name=NO_COURSE, kind="visit",
                 teacher_name=teachers.get(rec.teacher_id),
                 hours=float(rec.billable_hours) if rec.billable_hours is not None else None,
                 units=0, unit=None, amount=money(rec.fee), pay_state="paid",
@@ -218,7 +223,7 @@ class ReportService:
     def by_course(self, start: date, end: date, now: datetime, q: str | None = None) -> CourseRevenueOut:
         """One row per course: who came, value of classes taken, teacher pay for them, and what is left."""
         self._check_range(start, end)
-        acc: dict[str, dict] = defaultdict(lambda: {"students": set(), "checkins": 0, "sessions": 0, "hours": ZERO,
+        acc: dict[str, dict] = defaultdict(lambda: {"students": set(), "checkins": 0, "hours": ZERO,
                                                     "earned": ZERO, "pay": ZERO})
         for r in self.checkins(start, end).rows:
             a = acc[r.course_name]
@@ -228,7 +233,6 @@ class ReportService:
         for _, ln in self._pay_lines(start, min(end, local_date(now))):
             if ln.paid:
                 a = acc[ln.course_name or NO_COURSE]
-                a["sessions"] += 1
                 a["hours"] += Decimal(str(ln.hours))
                 a["pay"] += Decimal(str(ln.amount))
         y, m = start.year, start.month
@@ -241,12 +245,12 @@ class ReportService:
             y, m = (y + 1, 1) if m == 12 else (y, m + 1)
 
         def row(name: str, a: dict) -> CourseRevenueRow:
-            return CourseRevenueRow(course=name, students=len(a["students"]), checkins=a["checkins"], sessions=a["sessions"],
+            return CourseRevenueRow(course=name, students=len(a["students"]), checkins=a["checkins"],
                                     hours=money(a["hours"]), earned=money(a["earned"]), teacher_pay=money(a["pay"]),
                                     net=money(a["earned"] - a["pay"]))
         rows = sorted((row(k, a) for k, a in acc.items() if matches(q, k)), key=lambda r: (-r.earned, r.course))
         total = {"students": set().union(*(acc[r.course]["students"] for r in rows)) if rows else set(),
-                 "checkins": sum(r.checkins for r in rows), "sessions": sum(r.sessions for r in rows),
+                 "checkins": sum(r.checkins for r in rows),
                  "hours": sum((Decimal(str(r.hours)) for r in rows), ZERO),
                  "earned": sum((Decimal(str(r.earned)) for r in rows), ZERO),
                  "pay": sum((Decimal(str(r.teacher_pay)) for r in rows), ZERO)}
@@ -254,42 +258,28 @@ class ReportService:
 
     # ---------- teacher pay ----------
     def _pay_lines(self, first: date, until: date) -> list[tuple[int, PayLine]]:
+        """One line per present check-in with a teacher, priced by `pay_for_checkin`."""
         if until < first:
             return []
-        self.schedule.generate(first, until)  # make sure recurring sessions exist
-        sessions = self.reports.taught_sessions(first, until)
-        present = self.reports.present_per_session({s.id for s, _, _ in sessions})
-        teachers = {t.id: t for t in self.teachers.list()}
-
-        def amount_for(teacher_id: int, hours: Decimal) -> float:
-            t = teachers[teacher_id]
-            rate = Decimal(t.pay_rate)
-            return money(rate if t.pay_type == PayType.session.value else hours * rate)
-
+        teachers = {t.id: t for t in self.teachers.list(archived=True)}
         out: list[tuple[int, PayLine]] = []
-        for s, cls, course_name in sessions:
-            hours = hours_between(s.start_time, s.end_time)
-            came = present.get(s.id, 0)
-            out.append((s.teacher_id, PayLine(
-                date=s.session_date, kind="session", label=s.title or (cls.name if cls and cls.name else course_name) or "คาบพิเศษ",
-                course_name=course_name, start_time=f"{s.start_time:%H:%M}", end_time=f"{s.end_time:%H:%M}",
-                students_present=came, hours=float(hours), paid=came > 0,
-                amount=amount_for(s.teacher_id, hours) if came > 0 else 0.0,  # nobody came -> not paid
-                session_id=s.id, note=s.note if came > 0 else "ไม่มีนักเรียน - ไม่คิดค่าสอน",
-            )))
-        for rec, st, course_name in self.reports.private_lessons(first, until):
-            hours = Decimal(rec.billable_hours or 0)
+        for rec, st, course_name in self.reports.taught_checkins(first, until):
+            hours = Decimal(rec.billable_hours) if rec.billable_hours is not None else None
+            amount = pay_for_checkin(teachers[rec.teacher_id], hours)
             out.append((rec.teacher_id, PayLine(
-                date=rec.attend_date, kind="private", label=f"สอนเดี่ยว: {st.nickname}", course_name=course_name,
-                students_present=1, hours=float(hours), amount=amount_for(rec.teacher_id, hours),
-                attendance_id=rec.id, note=rec.note,
+                date=rec.attend_date, attendance_id=rec.id, student_id=st.id, student_code=st.student_code,
+                nickname=st.nickname, course_name=course_name or NO_COURSE,
+                check_in=f"{to_local(rec.check_in_at):%H:%M}" if rec.check_in_at else None,
+                check_out=f"{to_local(rec.check_out_at):%H:%M}" if rec.check_out_at else None,
+                hours=float(hours or 0), amount=money(amount or 0), paid=amount is not None,
+                note=rec.note if amount is not None else "ยังไม่สแกนออก - ยังคิดค่าสอนไม่ได้",
             )))
         return out
 
     def teacher_pay(self, year: int, month: int, now: datetime) -> PayReportOut:
         first, last = month_bounds(year, month)
         until = min(last, local_date(now))
-        teachers = {t.id: t for t in self.teachers.list()}
+        teachers = {t.id: t for t in self.teachers.list(archived=True)}
         lines: dict[int, list[PayLine]] = defaultdict(list)
         for tid, ln in self._pay_lines(first, until):
             lines[tid].append(ln)
@@ -302,7 +292,7 @@ class ReportService:
 
         out = []
         for tid, t in teachers.items():
-            ls = sorted(lines.get(tid, []), key=lambda x: (x.date, x.start_time or ""))
+            ls = sorted(lines.get(tid, []), key=lambda x: (x.date, x.check_in or "", x.attendance_id))
             paid_ls = [x for x in ls if x.paid]
             adjs = adj_by_teacher.get(tid, [])
             if not t.is_active and not ls and not adjs:
@@ -311,7 +301,7 @@ class ReportService:
             adj_total = sum((Decimal(str(a.amount)) for a in adjs if a.voided_at is None), ZERO)
             out.append(TeacherPayOut(
                 teacher_id=tid, name=t.name, pay_type=t.pay_type, pay_rate=money(t.pay_rate),
-                sessions=len(paid_ls), hours=float(sum((Decimal(str(x.hours)) for x in paid_ls), ZERO)),
+                checkins=len(paid_ls), hours=float(sum((Decimal(str(x.hours)) for x in paid_ls), ZERO)),
                 base=money(base), adjustments_total=money(adj_total), total=money(base + adj_total),
                 lines=ls, adjustments=adjs,
             ))

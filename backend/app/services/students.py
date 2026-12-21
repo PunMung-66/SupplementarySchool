@@ -35,7 +35,7 @@ class StudentService:
         return self.students.search(q, status)
 
     def create(self, data: StudentCreate, now: datetime) -> Student:
-        s = Student(**data.model_dump(), student_code=self.next_code(), created_at=now, updated_at=now)
+        s = Student(**data.model_dump(exclude={"packages"}), student_code=self.next_code(), created_at=now, updated_at=now)
         return self.students.save(s)
 
     def update(self, student_id: int, data: StudentUpdate, now: datetime) -> Student:

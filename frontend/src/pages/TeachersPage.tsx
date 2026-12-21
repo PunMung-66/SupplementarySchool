@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
-import { CalendarRange, Pencil, Plus } from "lucide-react";
+import { CalendarRange, Pencil, Plus, Trash2 } from "lucide-react";
 import { api, type Room, type Teacher } from "@/lib/api";
 import { SearchBox } from "@/components/SearchBox";
+import { useRemove } from "@/components/feedback";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Field, Input, Select } from "@/components/ui/input";
+import { checkRequired, Field, Input, RequiredNote, Select } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TBody, THead, Td, Th } from "@/components/ui/table";
@@ -17,6 +18,7 @@ export default function TeachersPage() {
   const [editR, setEditR] = useState<Room | "new" | null>(null);
   const [qt, setQt] = useState("");
   const [qr, setQr] = useState("");
+  const remove = useRemove();
   const onSearchT = useCallback((v: string) => setQt(v), []);
   const onSearchR = useCallback((v: string) => setQr(v), []);
   const load = useCallback(async () => {
@@ -48,8 +50,12 @@ export default function TeachersPage() {
                     <Td>{t.pay_rate.toLocaleString("th-TH")} ฿ / {t.pay_type === "hour" ? "ชั่วโมง" : "ครั้ง"}</Td>
                     <Td>{t.is_active ? <Badge variant="success">สอนอยู่</Badge> : <Badge variant="muted">พัก</Badge>}</Td>
                     <Td className="whitespace-nowrap">
-                      <Button size="sm" variant="ghost" asChild><Link to={`/timetable/${t.id}`}><CalendarRange className="h-4 w-4" />ตารางสอน</Link></Button>
+                      <Button size="sm" variant="ghost" asChild><Link to={`/timetable/${t.id}`}><CalendarRange className="h-4 w-4" />Timetable</Link></Button>
                       <Button size="sm" variant="ghost" onClick={() => setEditT(t)}><Pencil className="h-4 w-4" />Edit</Button>
+                      <Button size="sm" variant="ghost" className="text-destructive" aria-label={`Delete ${t.name}`}
+                        onClick={async () => { if (await remove(`/api/teachers/${t.id}`, "teacher", t.name)) void load(); }}>
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
                     </Td>
                   </tr>
                 ))}
@@ -74,7 +80,13 @@ export default function TeachersPage() {
                   <tr key={r.id}>
                     <Td className="font-semibold">{r.name}</Td>
                     <Td>{r.capacity ?? "-"}</Td>
-                    <Td><Button size="sm" variant="ghost" onClick={() => setEditR(r)} title="Edit"><Pencil className="h-4 w-4" /></Button></Td>
+                    <Td className="whitespace-nowrap text-right">
+                      <Button size="sm" variant="ghost" onClick={() => setEditR(r)} title="Edit"><Pencil className="h-4 w-4" /></Button>
+                      <Button size="sm" variant="ghost" className="text-destructive" aria-label={`Delete ${r.name}`}
+                        onClick={async () => { if (await remove(`/api/rooms/${r.id}`, "room", r.name)) void load(); }}>
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </Td>
                   </tr>
                 ))}
                 {!rooms.length && <tr><Td colSpan={3} className="text-center text-muted-foreground">ยังไม่มีห้อง</Td></tr>}
@@ -95,9 +107,13 @@ function TeacherDialog({ t, onClose, onSaved }: { t: Teacher | null; onClose: ()
     pay_rate: String(t?.pay_rate ?? 0), is_active: t?.is_active ?? true,
   });
   const [error, setError] = useState("");
+  const [errs, setErrs] = useState<Record<string, string>>({});
   async function submit(e: FormEvent) {
     e.preventDefault();
     setError("");
+    const missing = checkRequired(f, { name: "ชื่อครู", pay_rate: "อัตราค่าสอน" });
+    setErrs(missing);
+    if (Object.keys(missing).length) return;
     try {
       await api(t ? `/api/teachers/${t.id}` : "/api/teachers", {
         method: t ? "PATCH" : "POST", json: { ...f, phone: f.phone || null, pay_rate: Number(f.pay_rate) },
@@ -110,17 +126,22 @@ function TeacherDialog({ t, onClose, onSaved }: { t: Teacher | null; onClose: ()
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent>
-        <DialogHeader><DialogTitle>{t ? "แก้ไขครู" : "เพิ่มครู"}</DialogTitle></DialogHeader>
-        <form onSubmit={submit} className="grid gap-3 sm:grid-cols-2">
-          <Field label="Name"><Input required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
+        <DialogHeader><DialogTitle>{t ? "Edit teacher" : "Add teacher"}</DialogTitle></DialogHeader>
+        <form onSubmit={submit} noValidate className="grid gap-3 sm:grid-cols-2">
+          <RequiredNote />
+          <Field label="Name" required error={errs.name} className="sm:col-span-2">
+            <Input value={f.name} aria-invalid={!!errs.name} onChange={(e) => { setF({ ...f, name: e.target.value }); setErrs({}); }} />
+          </Field>
           <Field label="Phone"><Input value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field>
-          <Field label="คิดค่าสอนแบบ">
+          <Field label="Pay type" required hint="ต่อชั่วโมง: ชั่วโมงเรียนของนักเรียนแต่ละคน × อัตรา · ต่อครั้ง: อัตรา × จำนวนเช็คชื่อ">
             <Select value={f.pay_type} onChange={(e) => setF({ ...f, pay_type: e.target.value as "hour" | "session" })}>
               <option value="hour">Per hour</option>
               <option value="session">Per session</option>
             </Select>
           </Field>
-          <Field label="Rate (฿)"><Input type="number" min={0} step="0.01" value={f.pay_rate} onChange={(e) => setF({ ...f, pay_rate: e.target.value })} /></Field>
+          <Field label="Rate (฿)" required error={errs.pay_rate}>
+            <Input type="number" min={0} step="0.01" value={f.pay_rate} aria-invalid={!!errs.pay_rate} onChange={(e) => setF({ ...f, pay_rate: e.target.value })} />
+          </Field>
           <label className="flex items-center gap-2 text-sm sm:col-span-2">
             <input type="checkbox" checked={f.is_active} onChange={(e) => setF({ ...f, is_active: e.target.checked })} />ยังสอนอยู่
           </label>
@@ -138,9 +159,13 @@ function TeacherDialog({ t, onClose, onSaved }: { t: Teacher | null; onClose: ()
 function RoomDialog({ r, onClose, onSaved }: { r: Room | null; onClose: () => void; onSaved: () => void }) {
   const [f, setF] = useState({ name: r?.name ?? "", capacity: String(r?.capacity ?? "") });
   const [error, setError] = useState("");
+  const [errs, setErrs] = useState<Record<string, string>>({});
   async function submit(e: FormEvent) {
     e.preventDefault();
     setError("");
+    const missing = checkRequired(f, { name: "ชื่อห้อง" });
+    setErrs(missing);
+    if (Object.keys(missing).length) return;
     try {
       await api(r ? `/api/rooms/${r.id}` : "/api/rooms", {
         method: r ? "PATCH" : "POST", json: { name: f.name, capacity: f.capacity ? Number(f.capacity) : null },
@@ -153,9 +178,12 @@ function RoomDialog({ r, onClose, onSaved }: { r: Room | null; onClose: () => vo
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent>
-        <DialogHeader><DialogTitle>{r ? "แก้ไขห้อง" : "เพิ่มห้อง"}</DialogTitle></DialogHeader>
-        <form onSubmit={submit} className="grid gap-3 sm:grid-cols-2">
-          <Field label="Room name"><Input required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
+        <DialogHeader><DialogTitle>{r ? "Edit room" : "Add room"}</DialogTitle></DialogHeader>
+        <form onSubmit={submit} noValidate className="grid gap-3 sm:grid-cols-2">
+          <RequiredNote />
+          <Field label="Room name" required error={errs.name} className="sm:col-start-1">
+            <Input value={f.name} aria-invalid={!!errs.name} onChange={(e) => { setF({ ...f, name: e.target.value }); setErrs({}); }} />
+          </Field>
           <Field label="Capacity"><Input type="number" min={1} value={f.capacity} onChange={(e) => setF({ ...f, capacity: e.target.value })} /></Field>
           {error && <p className="text-sm text-destructive sm:col-span-2">{error}</p>}
           <div className="flex justify-end gap-2 sm:col-span-2">

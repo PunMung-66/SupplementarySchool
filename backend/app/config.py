@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     school_name: str = "รร.สอนพิเศษครูหมวย"
     card_font_path: str = ""
     card_font_bold_path: str = ""
-    card_logo_path: str = str(BACKEND_DIR / "assets" / "logo.png")
+    card_logo_path: str = ""  # optional fixed logo file; the owner normally uploads one in Settings
     frontend_dist: Path = BACKEND_DIR.parent / "frontend" / "dist"
 
     @property

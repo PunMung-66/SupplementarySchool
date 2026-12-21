@@ -63,3 +63,14 @@ class EnrollmentRepository(BaseRepository[Enrollment]):
             .where(QuotaLedger.enrollment_id == enrollment_id)
             .order_by(QuotaLedger.created_at, QuotaLedger.id)
         ).all())
+
+    def ledger_rows(self, enrollment_id: int) -> list[QuotaLedger]:
+        return list(self.session.exec(select(QuotaLedger).where(QuotaLedger.enrollment_id == enrollment_id)).all())
+
+    def delete_with_ledger(self, enr: Enrollment) -> None:
+        """Remove a never-used, never-paid package together with its purchase ledger row (a mistake undone)."""
+        for row in self.ledger_rows(enr.id):
+            self.session.delete(row)
+        self.session.flush()
+        self.session.delete(enr)
+        self.session.commit()

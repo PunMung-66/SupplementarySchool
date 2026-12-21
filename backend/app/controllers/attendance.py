@@ -3,25 +3,23 @@ from datetime import date
 from fastapi import APIRouter
 
 from ..deps import AttendanceServiceDep, NowDep, StaffDep, StudentServiceDep
-from ..schemas import AttendanceEditIn, AttendanceEditOut, AttendanceOut, ManualAttendanceIn, ScanIn, ScanOut, SessionMarkIn
+from ..schemas import AttendanceEditIn, AttendanceEditOut, AttendanceOut, ManualAttendanceIn, ScanIn, ScanOut
 from ..timeutil import local_date
 
 router = APIRouter(prefix="/api", tags=["attendance"])
 
 
-@router.post("/schedule/sessions/{session_id}/mark", response_model=AttendanceOut, status_code=201)
-def mark_session(session_id: int, data: SessionMarkIn, user: StaffDep, svc: AttendanceServiceDep, now: NowDep):
-    """Mark a student absent / on leave for a session (from the roster)."""
-    rec = svc.mark_for_session(session_id, data.student_id, data.status, data.note, user.id, now)
-    return svc.to_out(rec, now)
-
-
 @router.post("/scan", response_model=ScanOut)
 def scan(data: ScanIn, user: StaffDep, svc: AttendanceServiceDep, students: StudentServiceDep, now: NowDep):
-    action, message, student, rec = svc.scan(data.qr_token, user.id, now, data.student_id, data.student_code)
+    """Check in / out; the visit is always recorded. The result lists the student's usable packages so staff
+    can pick / change the course (PATCH /attendance/{id}) now or later."""
+    action, message, student, rec, options = svc.scan(
+        data.qr_token, user.id, now, data.student_id, data.student_code, data.enrollment_id, data.no_package,
+        data.teacher_id)
     quota, warnings = svc.quota_info(rec, now)
     return ScanOut(action=action, message=message, student=students.to_out(student),
-                   attendance=svc.to_out(rec, now, student), quota=quota, warnings=warnings)
+                   attendance=svc.to_out(rec, now, student), quota=quota, warnings=warnings,
+                   options=svc.quota.describe(options, now))
 
 
 @router.post("/attendance", response_model=AttendanceOut, status_code=201)
@@ -32,6 +30,12 @@ def manual(data: ManualAttendanceIn, user: StaffDep, svc: AttendanceServiceDep, 
 @router.get("/attendance", response_model=list[AttendanceOut])
 def list_by_date(day: date, _: StaffDep, svc: AttendanceServiceDep, now: NowDep):
     return svc.records_out(svc.by_date(day), now)
+
+
+@router.get("/attendance/unassigned", response_model=list[AttendanceOut])
+def unassigned(_: StaffDep, svc: AttendanceServiceDep, now: NowDep):
+    """Check-ins whose course is not chosen yet (no package and not pay-per-visit), newest first."""
+    return svc.records_out(svc.unassigned(), now)
 
 
 @router.get("/attendance/forgotten-checkouts", response_model=list[AttendanceOut])

@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Query
 
 from ..deps import DashboardServiceDep, NowDep, StaffDep
-from ..schemas import DayDetailOut, MonthSummaryOut, StudentMonthOut
+from ..schemas import CourseBoardRow, DayDetailOut, MonthSummaryOut, StudentMonthOut
 from ..timeutil import local_date
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
@@ -13,14 +13,24 @@ Month = Annotated[int, Query(ge=1, le=12)]
 
 
 @router.get("/month", response_model=MonthSummaryOut)
-def month_summary(year: Year, month: Month, _: StaffDep, svc: DashboardServiceDep, now: NowDep):
-    return svc.month(year, month, now)
+def month_summary(year: Year, month: Month, _: StaffDep, svc: DashboardServiceDep, now: NowDep,
+                  course_id: int | None = None):
+    """course_id filters to one course (0 = pay-per-visit)."""
+    return svc.month(year, month, now, course_id)
 
 
 @router.get("/day", response_model=DayDetailOut)
-def day_detail(day: date, _: StaffDep, svc: DashboardServiceDep, now: NowDep, q: str | None = None):
-    """Counts for the day, and its records (filtered by `q`: name, code, course, note)."""
-    return svc.day(day, now, q)
+def day_detail(day: date, _: StaffDep, svc: DashboardServiceDep, now: NowDep, q: str | None = None,
+               course_id: int | None = None):
+    """Counts for the day, and its records (filtered by `q`: name, code, course, teacher, note;
+    course_id: 0 = pay-per-visit, -1 = course not chosen yet)."""
+    return svc.day(day, now, q, course_id)
+
+
+@router.get("/courses", response_model=list[CourseBoardRow])
+def course_board(_: StaffDep, svc: DashboardServiceDep, now: NowDep, day: date | None = None):
+    """Each course at a glance for the dashboard."""
+    return svc.courses(day or local_date(now), now)
 
 
 @router.get("/today", response_model=DayDetailOut)

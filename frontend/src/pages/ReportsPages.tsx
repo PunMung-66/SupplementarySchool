@@ -42,7 +42,7 @@ export function CourseRevenuePage() {
               <THead>
                 <tr>
                   <Th>Course</Th><Th className="text-right">Students</Th><Th className="text-right">Check-ins</Th>
-                  <Th className="text-right">Sessions</Th><Th className="text-right">Hours</Th><Th className="text-right">Revenue</Th>
+                  <Th className="text-right">Hours</Th><Th className="text-right">Revenue</Th>
                   <Th className="text-right">Teacher pay</Th><Th className="text-right">Net</Th>
                 </tr>
               </THead>
@@ -52,20 +52,18 @@ export function CourseRevenuePage() {
                     <Td className="font-medium">{r.course}</Td>
                     <Td className="text-right">{r.students || "-"}</Td>
                     <Td className="text-right">{r.checkins || "-"}</Td>
-                    <Td className="text-right">{r.sessions || "-"}</Td>
                     <Td className="text-right">{r.hours || "-"}</Td>
                     <Td className="text-right font-mono">{baht(r.earned)}</Td>
                     <Td className="text-right font-mono">{baht(r.teacher_pay)}</Td>
                     <Td className={cn("text-right font-mono font-semibold", r.net < 0 && "text-red-600")}>{baht(r.net)}</Td>
                   </tr>
                 ))}
-                {!data.rows.length && <tr><Td colSpan={8} className="py-8 text-center text-muted-foreground">No data</Td></tr>}
+                {!data.rows.length && <tr><Td colSpan={7} className="py-8 text-center text-muted-foreground">No data</Td></tr>}
                 {data.rows.length > 0 && (
                   <tr className="border-t-2 border-border bg-muted font-semibold">
                     <Td>Total</Td>
                     <Td className="text-right">{data.total.students}</Td>
                     <Td className="text-right">{data.total.checkins}</Td>
-                    <Td className="text-right">{data.total.sessions}</Td>
                     <Td className="text-right">{data.total.hours}</Td>
                     <Td className="text-right font-mono">{baht(data.total.earned)}</Td>
                     <Td className="text-right font-mono">{baht(data.total.teacher_pay)}</Td>

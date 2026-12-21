@@ -35,7 +35,7 @@ def test_scan_flow_via_services(svcs):
     s = student_svc.create(StudentCreate(nickname="มิว", first_name="ก"), NOW)
     card = card_svc.issue(s.id, uid, NOW)
     assert att_svc.scan(card.qr_token, uid, NOW)[0] == "check_in"
-    action, _, _, rec = att_svc.scan(card.qr_token, uid, NOW + timedelta(hours=2, minutes=10))
+    action, _, _, rec, _ = att_svc.scan(card.qr_token, uid, NOW + timedelta(hours=2, minutes=10))
     assert action == "check_out" and float(rec.billable_hours) == 2.0
     with pytest.raises(Conflict):
         att_svc.manual_checkin(ManualAttendanceIn(student_id=s.id, attend_date=rec.attend_date, status="absent"), uid, NOW)

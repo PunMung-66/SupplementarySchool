@@ -3,7 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, Response
 
-from ..deps import CardServiceDep, NowDep, StaffDep, StudentServiceDep
+from ..deps import CardServiceDep, NowDep, QuotaServiceDep, StaffDep, StudentServiceDep
 from ..schemas import CardOut, StudentCreate, StudentOut, StudentUpdate
 
 router = APIRouter(prefix="/api", tags=["students"])
@@ -16,8 +16,14 @@ def list_students(_: StaffDep, svc: StudentServiceDep, q: str | None = None, sta
 
 
 @router.post("/students", response_model=StudentOut, status_code=201)
-def create_student(data: StudentCreate, _: StaffDep, svc: StudentServiceDep, now: NowDep):
-    return svc.to_out(svc.create(data, now))
+def create_student(data: StudentCreate, user: StaffDep, svc: StudentServiceDep, quota: QuotaServiceDep, now: NowDep):
+    """Create a student; optionally sell the chosen courses right away (or add them later on the student page)."""
+    for p in data.packages:  # check every course before writing anything
+        quota.check_sellable(p.course_id)
+    s = svc.create(data, now)
+    for p in data.packages:
+        quota.sell(s.id, p, user.id, now)
+    return svc.to_out(s)
 
 
 @router.get("/students/{student_id}", response_model=StudentOut)

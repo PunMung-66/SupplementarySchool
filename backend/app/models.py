@@ -95,6 +95,8 @@ class Attendance(SQLModel, table=True):
     session_id: int | None = Field(default=None, foreign_key="class_sessions.id")
     teacher_id: int | None = Field(default=None, foreign_key="teachers.id")
     enrollment_id: int | None = Field(default=None, foreign_key="enrollments.id")
+    # True = pay-per-visit (fee, no package). enrollment_id None and False = course not chosen yet ("ยังไม่ระบุคอร์ส")
+    pay_per_visit: bool = Field(default=False)
     makeup_for_id: int | None = Field(default=None, foreign_key="attendance.id")
     note: str | None = Field(default=None)
     created_by: int = Field(foreign_key="staff_users.id")
@@ -142,6 +144,8 @@ class Course(SQLModel, table=True):
     valid_days: int | None = Field(default=None)
     absent_deducts: bool = Field(default=False)
     is_active: bool = Field(default=True)
+    teacher_id: int | None = Field(default=None, foreign_key="teachers.id")  # usual teacher, pre-filled at check-in
+    is_archived: bool = Field(default=False)  # "deleted" but kept because history points at it
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 
@@ -159,6 +163,8 @@ class Enrollment(SQLModel, table=True):
     price: Decimal = Field(sa_column=Column(Numeric(10, 2), nullable=False))  # agreed course price; payments track what was paid
     purchased_at: datetime = Field(default_factory=utcnow)
     expires_at: datetime | None = Field(default=None)  # first instant it is no longer valid
+    teacher_id: int | None = Field(default=None, foreign_key="teachers.id")  # this student's teacher (else the course's)
+    is_archived: bool = Field(default=False)  # removed from the student but kept for history
     note: str | None = Field(default=None)
     created_by: int = Field(foreign_key="staff_users.id")
     created_at: datetime = Field(default_factory=utcnow)
@@ -202,6 +208,7 @@ class Teacher(SQLModel, table=True):
     pay_type: str = Field(max_length=16)  # PayType
     pay_rate: Decimal = Field(sa_column=Column(Numeric(10, 2), nullable=False))
     is_active: bool = Field(default=True)
+    is_archived: bool = Field(default=False)
     created_at: datetime = Field(default_factory=utcnow)
 
 
@@ -211,10 +218,12 @@ class Room(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     name: str = Field(max_length=64, unique=True)
     capacity: int | None = Field(default=None)
+    is_archived: bool = Field(default=False)
 
 
 class SchoolClass(SQLModel, table=True):
-    """A recurring weekly class. weekday: 0=Monday .. 6=Sunday (Python convention)."""
+    """A weekly timetable slot (who teaches, which room, when). weekday: 0=Monday .. 6=Sunday.
+    Informational only since Phase 7: money and quota come from check-ins, not from the timetable."""
 
     __tablename__ = "classes"
 
@@ -228,11 +237,12 @@ class SchoolClass(SQLModel, table=True):
     end_time: time
     start_date: date
     end_date: date | None = Field(default=None)
+    is_archived: bool = Field(default=False)
     created_at: datetime = Field(default_factory=utcnow)
 
 
 class ClassSession(SQLModel, table=True):
-    """One concrete lesson on a date. class_id is null for one-off / make-up sessions."""
+    """Legacy (Phase 3-6): one concrete lesson on a date. Kept for old data; no longer created or used."""
 
     __tablename__ = "class_sessions"
     __table_args__ = (UniqueConstraint("class_id", "session_date", name="uq_class_sessions_class_date"),)

@@ -96,18 +96,19 @@ def test_void_payment_owner_only_and_uncovers(app, client, make_user, make_stude
 
 def test_earned_vs_cash_and_profit(client, clock, teacher, make_class, make_course, carded_student, sell):
     t = teacher("Ben", pay_type="hour", pay_rate=200)
-    c = make_course(price=3000, amount=10)  # 300 / session
-    cls = make_class(t["id"], course_id=c["id"], start="16:00", end="18:00")
+    c = make_course(price=3000, amount=10, teacher_id=t["id"])  # 300 / session, Ben teaches it
     s, token = carded_student()
     clock.set(2026, 11, 20, 3, 0)
-    e = sell(s["id"], c["id"], class_id=cls["id"])  # cash in November
+    e = sell(s["id"], c["id"])  # cash in November
     clock.set(2026, 12, 21, 9, 0)  # Monday 16:00
+    client.post("/api/scan", json={"qr_token": token})
+    clock.advance(hours=2)
     client.post("/api/scan", json={"qr_token": token})
     nov = client.get("/api/reports/revenue", params={"start": "2026-11-01", "end": "2026-11-30"}).json()
     dec = client.get("/api/reports/revenue", params={"start": "2026-12-01", "end": "2026-12-31"}).json()
     assert (nov["payments"], nov["earned"]) == (3000, 0)
     assert (dec["payments"], dec["earned"]) == (0, 300)
-    # Ben taught 21 Dec (2 h x 200); Mondays 7 and 14 had nobody -> not paid
+    # Ben taught the 21 Dec check-in (2 h x 200)
     assert (dec["teacher_pay"], dec["hours"], dec["profit"], dec["profit_per_hour"]) == (400, 2, -100, -50)
     ben = next(g for g in dec["by_teacher"] if g["key"] == "Ben")
     assert (ben["earned"], ben["teacher_pay"]) == (300, 400)

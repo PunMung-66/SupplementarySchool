@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { IdCard, Pencil, Plus, Printer, Search } from "lucide-react";
-import { api, baht, type Outstanding, type Student } from "@/lib/api";
+import { IdCard, Pencil, Plus, Printer, Search, X } from "lucide-react";
+import { api, baht, UNIT_LABEL, type Course, type Outstanding, type Student } from "@/lib/api";
+import { useFeedback } from "@/components/feedback";
+import { fmtDateTime } from "@/lib/time";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Field, Input, Select, Textarea } from "@/components/ui/input";
+import { checkRequired, Field, Input, RequiredNote, Select, Textarea } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TBody, THead, Td, Th } from "@/components/ui/table";
@@ -115,29 +117,47 @@ export default function StudentsPage() {
 
 const EMPTY = { nickname: "", first_name: "", last_name: "", grade: "", school: "", parent_name: "", parent_phone: "", status: "active", note: "" };
 
-function StudentFormDialog({ student, onClose, onSaved }: { student: Student | null; onClose: () => void; onSaved: () => void }) {
+type PickedCourse = { course_id: string; price: string; paid_now: string };
+
+/** Add / edit a student. When adding, courses can be chosen right away (optional) — or later on the student's page. */
+export function StudentFormDialog({ student, onClose, onSaved }: { student: Student | null; onClose: () => void; onSaved: (s: Student) => void }) {
   const [form, setForm] = useState(() =>
     student ? Object.fromEntries(Object.keys(EMPTY).map((k) => [k, (student as unknown as Record<string, string | null>)[k] ?? ""])) as typeof EMPTY : EMPTY,
   );
   const [photo, setPhoto] = useState<File | null>(null);
   const [error, setError] = useState("");
+  const [errs, setErrs] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-  const set = (k: keyof typeof EMPTY) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const [courses, setCourses] = useState<Course[]>([]);
+  const [picked, setPicked] = useState<PickedCourse[]>([]);
+  const { toast } = useFeedback();
+  useEffect(() => { if (!student) api<Course[]>("/api/courses?active_only=true").then(setCourses).catch(() => {}); }, [student]);
+  const set = (k: keyof typeof EMPTY) => (e: { target: { value: string } }) => { setForm((f) => ({ ...f, [k]: e.target.value })); setErrs((x) => ({ ...x, [k]: "" })); };
+  const setPick = (i: number, p: Partial<PickedCourse>) => setPicked((xs) => xs.map((x, j) => (j === i ? { ...x, ...p } : x)));
 
   async function submit(e: FormEvent) {
     e.preventDefault();
+    const missing = checkRequired(form, { nickname: "ชื่อเล่น", first_name: "ชื่อจริง" });
+    picked.forEach((p, i) => { if (!p.course_id) missing[`c${i}`] = "กรุณาเลือกคอร์ส หรือกด ✕ เพื่อเอาออก"; });
+    setErrs(missing);
+    if (Object.keys(missing).length) return;
     setBusy(true);
     setError("");
     try {
+      const packages = picked.map((p) => ({
+        course_id: Number(p.course_id), price: p.price === "" ? null : Number(p.price), paid_now: p.paid_now === "" ? 0 : Number(p.paid_now),
+        payment_method: "cash",
+      }));
       const saved = student
         ? await api<Student>(`/api/students/${student.id}`, { method: "PATCH", json: form })
-        : await api<Student>("/api/students", { method: "POST", json: form });
+        : await api<Student>("/api/students", { method: "POST", json: { ...form, packages } });
       if (photo) {
         const fd = new FormData();
         fd.append("file", photo);
         await api(`/api/students/${saved.id}/photo`, { method: "POST", body: fd });
       }
-      onSaved();
+      toast(student ? "Saved" : `เพิ่ม ${saved.nickname} (${saved.student_code}) แล้ว`);
+      onSaved(saved);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -149,12 +169,17 @@ function StudentFormDialog({ student, onClose, onSaved }: { student: Student | n
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-w-2xl">
         <DialogHeader>
-          <DialogTitle>{student ? `แก้ไข ${student.student_code}` : "เพิ่มนักเรียน"}</DialogTitle>
-          <DialogDescription>รหัสนักเรียนสร้างอัตโนมัติ · ช่องที่มี * ต้องกรอก</DialogDescription>
+          <DialogTitle>{student ? `Edit ${student.student_code}` : "Add student"}</DialogTitle>
+          <DialogDescription>รหัสนักเรียนสร้างอัตโนมัติ</DialogDescription>
         </DialogHeader>
-        <form onSubmit={submit} className="grid gap-3 sm:grid-cols-2">
-          <Field label="Nickname *"><Input value={form.nickname} onChange={set("nickname")} required /></Field>
-          <Field label="First name *"><Input value={form.first_name} onChange={set("first_name")} required /></Field>
+        <form onSubmit={submit} noValidate className="grid gap-3 sm:grid-cols-2">
+          <RequiredNote />
+          <Field label="Nickname" required error={errs.nickname} className="sm:col-start-1">
+            <Input value={form.nickname} onChange={set("nickname")} aria-invalid={!!errs.nickname} />
+          </Field>
+          <Field label="First name" required error={errs.first_name}>
+            <Input value={form.first_name} onChange={set("first_name")} aria-invalid={!!errs.first_name} />
+          </Field>
           <Field label="Last name"><Input value={form.last_name} onChange={set("last_name")} /></Field>
           <Field label="Grade"><Input value={form.grade} onChange={set("grade")} placeholder="เช่น ป.5, ม.2" /></Field>
           <Field label="School"><Input value={form.school} onChange={set("school")} /></Field>
@@ -170,10 +195,40 @@ function StudentFormDialog({ student, onClose, onSaved }: { student: Student | n
             <Input type="file" accept="image/*" onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} />
           </Field>
           <Field label="Note" className="sm:col-span-2"><Textarea value={form.note} onChange={set("note")} /></Field>
+          {!student && (
+            <div className="space-y-2 rounded-lg border border-border p-3 sm:col-span-2">
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-sm font-medium">Courses <span className="font-normal text-muted-foreground">(optional)</span></div>
+                  <div className="text-xs text-muted-foreground">เลือกคอร์สที่จะเรียนได้เลย หรือไปเพิ่มทีหลังที่หน้านักเรียนก็ได้ · ไม่มีคอร์ส = จ่ายรายครั้ง</div>
+                </div>
+                <Button type="button" size="sm" variant="outline" onClick={() => setPicked((xs) => [...xs, { course_id: "", price: "", paid_now: "" }])}>
+                  <Plus className="h-4 w-4" />Add course
+                </Button>
+              </div>
+              {picked.map((p, i) => (
+                <div key={i} className="grid items-end gap-2 sm:grid-cols-[2fr_1fr_1fr_auto]">
+                  <Field label="Course" required error={errs[`c${i}`]}>
+                    <Select value={p.course_id} aria-invalid={!!errs[`c${i}`]} onChange={(e) => {
+                      const c = courses.find((x) => String(x.id) === e.target.value);
+                      setPick(i, { course_id: e.target.value, price: c ? String(c.price) : "", paid_now: c ? String(c.price) : "" });
+                      setErrs((x) => ({ ...x, [`c${i}`]: "" }));
+                    }}>
+                      <option value="">— เลือกคอร์ส —</option>
+                      {courses.map((c) => <option key={c.id} value={c.id}>{c.name} · {c.quota_amount} {UNIT_LABEL[c.quota_unit]}</option>)}
+                    </Select>
+                  </Field>
+                  <Field label="Price (฿)"><Input type="number" min={0} value={p.price} onChange={(e) => setPick(i, { price: e.target.value })} /></Field>
+                  <Field label="Paid today (฿)"><Input type="number" min={0} value={p.paid_now} onChange={(e) => setPick(i, { paid_now: e.target.value })} /></Field>
+                  <Button type="button" variant="ghost" size="icon" aria-label="Remove course" onClick={() => setPicked((xs) => xs.filter((_, j) => j !== i))}><X className="h-4 w-4" /></Button>
+                </div>
+              ))}
+            </div>
+          )}
           {error && <p className="text-sm text-destructive sm:col-span-2">{error}</p>}
           <div className="flex justify-end gap-2 sm:col-span-2">
             <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-            <Button type="submit" disabled={busy}>{busy ? "กำลังบันทึก…" : "บันทึก"}</Button>
+            <Button type="submit" disabled={busy}>{busy ? "Saving…" : "Save"}</Button>
           </div>
         </form>
       </DialogContent>
@@ -206,7 +261,7 @@ function CardDialog({ student, onClose, onChanged }: { student: Student; onClose
         <DialogHeader>
           <DialogTitle>บัตรนักเรียน · {student.nickname}</DialogTitle>
           <DialogDescription>
-            {student.active_card ? `ออกบัตรเมื่อ ${new Date(student.active_card.issued_at).toLocaleString("th-TH", { timeZone: "Asia/Bangkok" })}` : "ยังไม่ได้ออกบัตร"}
+            {student.active_card ? `ออกบัตรเมื่อ ${fmtDateTime(student.active_card.issued_at)}` : "ยังไม่ได้ออกบัตร"}
           </DialogDescription>
         </DialogHeader>
         <div className="flex justify-center overflow-x-auto py-2">

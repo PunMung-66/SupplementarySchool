@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Pencil, Plus } from "lucide-react";
+import { Pencil, Plus, Trash2 } from "lucide-react";
 import { api, UNIT_LABEL, type Course } from "@/lib/api";
+import { useTeachers } from "@/lib/useTeachers";
 import { SearchBox } from "@/components/SearchBox";
+import { useFeedback, useRemove } from "@/components/feedback";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Field, Input, Select } from "@/components/ui/input";
+import { checkRequired, Field, Input, RequiredNote, Select } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TBody, THead, Td, Th } from "@/components/ui/table";
@@ -13,6 +15,7 @@ export default function CoursesPage() {
   const [courses, setCourses] = useState<Course[]>([]);
   const [editing, setEditing] = useState<Course | "new" | null>(null);
   const [q, setQ] = useState("");
+  const remove = useRemove();
   const onSearch = useCallback((v: string) => setQ(v), []);
   const load = useCallback(async () => setCourses(await api<Course[]>(`/api/courses${q ? `?q=${encodeURIComponent(q)}` : ""}`)), [q]);
   useEffect(() => { void load(); }, [load]);
@@ -28,7 +31,7 @@ export default function CoursesPage() {
         <CardContent className="p-0">
           <Table>
             <THead>
-              <tr><Th>Course</Th><Th>Subject</Th><Th>Level</Th><Th>Quota</Th><Th>Price</Th><Th>Valid for</Th><Th>Absent counts</Th><Th>Status</Th><Th></Th></tr>
+              <tr><Th>Course</Th><Th>Subject</Th><Th>Level</Th><Th>Teacher</Th><Th>Quota</Th><Th>Price</Th><Th>Valid for</Th><Th>Status</Th><Th></Th></tr>
             </THead>
             <TBody>
               {courses.map((c) => (
@@ -36,12 +39,18 @@ export default function CoursesPage() {
                   <Td className="font-semibold">{c.name}</Td>
                   <Td>{c.subject ?? <span className="text-muted-foreground">ทุกวิชา</span>}</Td>
                   <Td>{c.level ?? "-"}</Td>
+                  <Td>{c.teacher_name ?? <span className="text-muted-foreground">-</span>}</Td>
                   <Td>{c.quota_amount} {UNIT_LABEL[c.quota_unit]}</Td>
                   <Td>{c.price.toLocaleString("th-TH")} ฿</Td>
                   <Td>{c.valid_days ? `${c.valid_days} วัน` : "ไม่หมดอายุ"}</Td>
-                  <Td>{c.absent_deducts ? <Badge variant="warning">หักโควตา</Badge> : <span className="text-muted-foreground">ไม่หัก</span>}</Td>
-                  <Td>{c.is_active ? <Badge variant="success">เปิดขาย</Badge> : <Badge variant="muted">Close</Badge>}</Td>
-                  <Td><Button size="sm" variant="ghost" onClick={() => setEditing(c)}><Pencil className="h-4 w-4" />Edit</Button></Td>
+                  <Td>{c.is_active ? <Badge variant="success">Open</Badge> : <Badge variant="muted">Closed</Badge>}</Td>
+                  <Td className="whitespace-nowrap text-right">
+                    <Button size="sm" variant="ghost" onClick={() => setEditing(c)}><Pencil className="h-4 w-4" />Edit</Button>
+                    <Button size="sm" variant="ghost" className="text-destructive" aria-label={`Delete ${c.name}`}
+                      onClick={async () => { if (await remove(`/api/courses/${c.id}`, "course", c.name)) void load(); }}>
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  </Td>
                 </tr>
               ))}
               {!courses.length && <tr><Td colSpan={9} className="py-10 text-center text-muted-foreground">ยังไม่มีคอร์ส</Td></tr>}
@@ -55,50 +64,73 @@ export default function CoursesPage() {
 }
 
 function CourseDialog({ course, onClose, onSaved }: { course: Course | null; onClose: () => void; onSaved: () => void }) {
+  const teachers = useTeachers();
+  const { toast } = useFeedback();
   const [f, setF] = useState({
     name: course?.name ?? "", subject: course?.subject ?? "", level: course?.level ?? "",
-    price: String(course?.price ?? ""), quota_unit: course?.quota_unit ?? "session",
-    quota_amount: String(course?.quota_amount ?? ""), valid_days: course?.valid_days ? String(course.valid_days) : "",
+    price: course ? String(course.price) : "", quota_unit: course?.quota_unit ?? "hour",
+    quota_amount: course ? String(course.quota_amount) : "", valid_days: course?.valid_days ? String(course.valid_days) : "",
     absent_deducts: course?.absent_deducts ?? false, is_active: course?.is_active ?? true,
+    teacher_id: course?.teacher_id ? String(course.teacher_id) : "",
   });
+  const [errs, setErrs] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
-  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
+  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => { setF({ ...f, [k]: e.target.value }); setErrs({ ...errs, [k]: "" }); };
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     setError("");
+    const missing = checkRequired(f, { name: "ชื่อคอร์ส", quota_amount: "จำนวนชั่วโมง/ครั้ง", price: "ราคา" });
+    setErrs(missing);
+    if (Object.keys(missing).length) return;
     const body = {
       ...f, subject: f.subject || null, level: f.level || null, price: Number(f.price), quota_amount: Number(f.quota_amount),
       valid_days: f.valid_days ? Number(f.valid_days) : null, absent_deducts: f.quota_unit === "session" && f.absent_deducts,
+      teacher_id: f.teacher_id ? Number(f.teacher_id) : null,
     };
     try {
       if (course) await api(`/api/courses/${course.id}`, { method: "PATCH", json: body });
       else await api("/api/courses", { method: "POST", json: body });
+      toast(course ? "Saved" : "เพิ่มคอร์สแล้ว");
       onSaved();
     } catch (err) {
       setError((err as Error).message);
     }
   }
 
+  const unitWord = f.quota_unit === "session" ? "ครั้ง" : "ชั่วโมง";
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-w-xl">
         <DialogHeader>
-          <DialogTitle>{course ? "แก้ไขคอร์ส" : "เพิ่มคอร์ส"}</DialogTitle>
-          <DialogDescription>เว้นวิชาว่าง = แพ็กเกจรวมใช้ได้ทุกวิชา · การแก้ราคา/โควตา ไม่กระทบแพ็กเกจที่ขายไปแล้ว</DialogDescription>
+          <DialogTitle>{course ? "Edit course" : "Add course"}</DialogTitle>
+          <DialogDescription>เว้นวิชาว่าง = ใช้ได้ทุกวิชา · การแก้ราคา/จำนวน ไม่กระทบคอร์สที่นักเรียนซื้อไปแล้ว · ไม่ต้องใส่เวลาเรียน (ดูได้ที่ Schedule)</DialogDescription>
         </DialogHeader>
-        <form onSubmit={submit} className="grid gap-3 sm:grid-cols-2">
-          <Field label="Course name *" className="sm:col-span-2"><Input value={f.name} onChange={set("name")} required placeholder="เช่น คณิต ม.1 10 ครั้ง" /></Field>
+        <form onSubmit={submit} noValidate className="grid gap-3 sm:grid-cols-2">
+          <RequiredNote />
+          <Field label="Course name" required error={errs.name} className="sm:col-span-2">
+            <Input value={f.name} onChange={set("name")} aria-invalid={!!errs.name} placeholder="เช่น คณิต ม.1 20 ชั่วโมง" />
+          </Field>
           <Field label="Subject"><Input value={f.subject} onChange={set("subject")} placeholder="ว่าง = ทุกวิชา" /></Field>
           <Field label="Level"><Input value={f.level} onChange={set("level")} placeholder="เช่น ม.1" /></Field>
-          <Field label="Quota unit *">
-            <Select value={f.quota_unit} onChange={set("quota_unit")}>
-              <option value="session">Sessions</option>
-              <option value="hour">Hours</option>
+          <Field label="Usual teacher" className="sm:col-span-2" hint="ครูประจำคอร์ส — ใช้เป็นค่าเริ่มต้นตอนเช็คชื่อ (เปลี่ยนได้ทุกครั้ง)">
+            <Select value={f.teacher_id} onChange={set("teacher_id")}>
+              <option value="">— ไม่ระบุ —</option>
+              {teachers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </Select>
           </Field>
-          <Field label={`จำนวน (${f.quota_unit === "session" ? "ครั้ง" : "ชั่วโมง"}) *`}><Input type="number" min="0.5" step="0.5" value={f.quota_amount} onChange={set("quota_amount")} required /></Field>
-          <Field label="Price (฿) *"><Input type="number" min="0" value={f.price} onChange={set("price")} required /></Field>
+          <Field label="Quota unit" required>
+            <Select value={f.quota_unit} onChange={set("quota_unit")}>
+              <option value="hour">Hours</option>
+              <option value="session">Sessions</option>
+            </Select>
+          </Field>
+          <Field label={`Amount (${unitWord})`} required error={errs.quota_amount}>
+            <Input type="number" min="0.5" step="0.5" value={f.quota_amount} onChange={set("quota_amount")} aria-invalid={!!errs.quota_amount} />
+          </Field>
+          <Field label="Price (฿)" required error={errs.price}>
+            <Input type="number" min="0" value={f.price} onChange={set("price")} aria-invalid={!!errs.price} />
+          </Field>
           <Field label="Valid for (days)"><Input type="number" min="1" value={f.valid_days} onChange={set("valid_days")} placeholder="ว่าง = ไม่หมดอายุ" /></Field>
           {f.quota_unit === "session" && (
             <label className="flex items-center gap-2 text-sm sm:col-span-2">
@@ -108,7 +140,7 @@ function CourseDialog({ course, onClose, onSaved }: { course: Course | null; onC
           )}
           <label className="flex items-center gap-2 text-sm sm:col-span-2">
             <input type="checkbox" checked={f.is_active} onChange={(e) => setF({ ...f, is_active: e.target.checked })} />
-            เปิดขาย
+            Open for sale (เปิดขาย)
           </label>
           {error && <p className="text-sm text-destructive sm:col-span-2">{error}</p>}
           <div className="flex justify-end gap-2 sm:col-span-2">

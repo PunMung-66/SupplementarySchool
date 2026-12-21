@@ -19,9 +19,9 @@ from ..models import Attendance, AttendanceStatus, Course, Enrollment, LedgerRea
 from ..repositories.courses import CourseRepository
 from ..repositories.enrollments import EnrollmentRepository
 from ..repositories.payments import PaymentRepository
-from ..repositories.schedule import ClassRepository
+from ..repositories.schedule import ClassRepository, TeacherRepository
 from ..repositories.students import StudentRepository
-from ..schemas import EnrollmentCreate, EnrollmentOut, EnrollmentUpdate, LedgerOut, QuotaAdjustIn
+from ..schemas import EnrollmentCreate, EnrollmentOut, EnrollmentUpdate, LedgerOut, QuotaAdjustIn, RemoveOut
 from ..timeutil import local_date, local_tz, to_utc
 from .money import r2, summarize
 
@@ -64,12 +64,14 @@ def _num(d: Decimal) -> float:
 
 class QuotaService:
     def __init__(self, enrollments: EnrollmentRepository, courses: CourseRepository, students: StudentRepository,
-                 classes: ClassRepository | None = None, payments: PaymentRepository | None = None):
+                 classes: ClassRepository | None = None, payments: PaymentRepository | None = None,
+                 teachers: TeacherRepository | None = None):
         self.enrollments = enrollments
         self.courses = courses
         self.students = students
         self.classes = classes
         self.payments = payments
+        self.teachers = teachers
 
     # ---------- reading ----------
     def get(self, enrollment_id: int) -> Enrollment:
@@ -83,6 +85,8 @@ class QuotaService:
         remaining = self.enrollments.remaining_for({e.id for e in items})
         students = self.students.by_ids({e.student_id for e in items})
         classes = self.classes.by_ids({e.class_id for e in items if e.class_id}) if self.classes else {}
+        tids = {e.teacher_id or courses[e.course_id].teacher_id for e in items} - {None}
+        tnames = {t.id: t.name for t in self.teachers.by_ids(tids).values()} if self.teachers and tids else {}
         ids = {e.id for e in items}
         paid = self.payments.paid_totals(ids) if self.payments else {}
         refunded = self.payments.refunded_totals(ids) if self.payments else {}
@@ -94,6 +98,7 @@ class QuotaService:
             o.course_name, o.subject, o.quota_unit = c.name, c.subject, c.quota_unit
             o.remaining, o.used = _num(rem), _num(Decimal(e.quota_total) - rem)
             o.status = status_of(e, rem, now)
+            o.teacher_name = tnames.get(e.teacher_id or c.teacher_id)
             if s := students.get(e.student_id):
                 o.student_code, o.student_nickname = s.student_code, s.nickname
             if cls := classes.get(e.class_id):
@@ -120,7 +125,7 @@ class QuotaService:
         out = []
         for o in self.describe(self.enrollments.all(), now):
             student = self.students.get(o.student_id)
-            if student is None or student.status != "active" or o.status == "active":
+            if student is None or student.status != "active" or o.status == "active" or o.is_archived:
                 continue
             if o.status == "expired" and o.expires_at and o.expires_at < now - timedelta(days=recent_days):
                 continue
@@ -141,7 +146,8 @@ class QuotaService:
     # ---------- choosing a package for an attendance ----------
     def usable(self, student_id: int, day: date, exclude: set[int] = frozenset()) -> list[Enrollment]:
         """Packages valid on `day` with quota left, soonest-expiring first."""
-        items = [e for e in self.enrollments.for_student(student_id) if e.id not in exclude and valid_on(e, day)]
+        items = [e for e in self.enrollments.for_student(student_id)
+                 if e.id not in exclude and not e.is_archived and valid_on(e, day)]
         remaining = self.enrollments.remaining_for({e.id for e in items})
         items = [e for e in items if remaining[e.id] > 0]
         far = datetime.max.replace(tzinfo=day_start(day).tzinfo)
@@ -158,14 +164,18 @@ class QuotaService:
         return e
 
     # ---------- writing ----------
-    def sell(self, student_id: int, data: EnrollmentCreate, user_id: int, now: datetime) -> Enrollment:
-        if self.students.get(student_id) is None:
-            raise NotFound("ไม่พบนักเรียน")
-        course = self.courses.get(data.course_id)
-        if course is None:
+    def check_sellable(self, course_id: int) -> Course:
+        course = self.courses.get(course_id)
+        if course is None or course.is_archived:
             raise NotFound("ไม่พบคอร์ส")
         if not course.is_active:
             raise Invalid("คอร์สนี้ปิดการขายแล้ว")
+        return course
+
+    def sell(self, student_id: int, data: EnrollmentCreate, user_id: int, now: datetime) -> Enrollment:
+        if self.students.get(student_id) is None:
+            raise NotFound("ไม่พบนักเรียน")
+        course = self.check_sellable(data.course_id)
         self._check_class(data.class_id)
         purchased = to_utc(data.purchased_at) if data.purchased_at else now
         expires = None
@@ -199,15 +209,42 @@ class QuotaService:
             raise NotFound("ไม่พบคลาส")
 
     def update(self, enrollment_id: int, data: EnrollmentUpdate) -> Enrollment:
-        """Assign the package to a regular class (used for the timetable roster) or edit its note."""
+        """Edit a student's course: agreed price, last day of use, this student's teacher, note."""
         enr = self.get(enrollment_id)
         values = data.model_dump(exclude_unset=True)
-        if "class_id" in values:
-            self._check_class(values["class_id"])
-            enr.class_id = values["class_id"]
         if "note" in values:
             enr.note = (values["note"] or "").strip() or None
+        if values.get("price") is not None:
+            paid = Decimal(0)
+            if self.payments is not None:
+                paid = self.payments.paid_totals({enr.id}).get(enr.id, ZERO) - self.payments.refunded_totals({enr.id}).get(enr.id, ZERO)
+            if Decimal(values["price"]) < paid:
+                raise Invalid(f"ราคาต้องไม่น้อยกว่ายอดที่จ่ายแล้ว ({paid:,.2f} บาท)")
+            enr.price = Decimal(values["price"]).quantize(Decimal("0.01"))
+        if "expires_on" in values:
+            d = values["expires_on"]
+            enr.expires_at = day_start(d + timedelta(days=1)) if d else None
+        if "teacher_id" in values:
+            tid = values["teacher_id"]
+            if tid is not None and (self.teachers is None or (t := self.teachers.get(tid)) is None or t.is_archived):
+                raise NotFound("ไม่พบครู")
+            enr.teacher_id = tid
         return self.enrollments.save(enr)
+
+    def remove(self, enrollment_id: int) -> RemoveOut:
+        """Take a course off a student. Never used and never paid -> deleted; otherwise archived
+        (hidden from the student's courses and pickers, check-ins and payments keep pointing at it)."""
+        enr = self.get(enrollment_id)
+        r = self.enrollments
+        refs = r.count(Attendance.enrollment_id, enr.id) + r.count(Payment.enrollment_id, enr.id)
+        other_ledger = [x for x in r.ledger_rows(enr.id) if x.reason != LedgerReason.purchase.value]
+        if refs == 0 and not other_ledger:
+            r.delete_with_ledger(enr)
+            return RemoveOut(deleted=True, archived=False, message="ลบคอร์สออกจากนักเรียนแล้ว")
+        enr.is_archived = True
+        r.save(enr)
+        return RemoveOut(deleted=False, archived=True,
+                         message="ซ่อนคอร์สนี้แล้ว (มีการเช็คชื่อหรือการจ่ายเงิน จึงเก็บไว้ในประวัติ)")
 
     def adjust(self, enrollment_id: int, data: QuotaAdjustIn, user_id: int, now: datetime) -> Enrollment:
         enr = self.get(enrollment_id)
