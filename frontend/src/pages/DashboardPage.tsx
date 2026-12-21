@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, ClipboardEdit, Pencil, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, ClipboardEdit, Pencil, Trash2, X } from "lucide-react";
 import { Link } from "react-router-dom";
 import { api, baht, fmtQuota, STATUS_LABEL, type MissingFee, type MoneySummary, type Outstanding, type Attendance, type DayDetail, type Enrollment, type MonthSummary, type Student, type StudentMonth } from "@/lib/api";
 import { PackageBadge } from "@/components/PackageBadge";
@@ -9,7 +9,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Select } from "@/components/ui/input";
 import { Table, TBody, THead, Td, Th } from "@/components/ui/table";
-import { EditAttendanceDialog, ManualCheckinDialog } from "@/components/AttendanceDialogs";
+import { confirmDelete, deleteAttendance, EditAttendanceDialog, ManualCheckinDialog } from "@/components/AttendanceDialogs";
+import { SearchBox } from "@/components/SearchBox";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
@@ -30,13 +31,15 @@ export default function DashboardPage() {
   const [missingFees, setMissingFees] = useState<MissingFee[]>([]);
   const [money, setMoney] = useState<MoneySummary | null>(null);
   const [owing, setOwing] = useState<Outstanding[]>([]);
+  const [dayQ, setDayQ] = useState("");
+  const onDaySearch = useCallback((v: string) => setDayQ(v), []);
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
 
   const reload = useCallback(async () => {
     const [m, d, f, a] = await Promise.all([
       api<MonthSummary>(`/api/dashboard/month?year=${ym.y}&month=${ym.m}`),
-      api<DayDetail>(`/api/dashboard/day?day=${selectedDay}`),
+      api<DayDetail>(`/api/dashboard/day?${new URLSearchParams({ day: selectedDay, ...(dayQ ? { q: dayQ } : {}) })}`),
       api<Attendance[]>("/api/attendance/forgotten-checkouts"),
       api<Enrollment[]>("/api/enrollments/alerts"),
     ]);
@@ -48,7 +51,17 @@ export default function DashboardPage() {
     setOwing(await api<Outstanding[]>("/api/payments/outstanding"));
     if (isAdmin) setMoney(await api<MoneySummary>(`/api/reports/summary?year=${ym.y}&month=${ym.m}`));
     setStudentMonth(studentId ? await api<StudentMonth>(`/api/dashboard/student/${studentId}?year=${ym.y}&month=${ym.m}`) : null);
-  }, [ym, selectedDay, studentId, isAdmin]);
+  }, [ym, selectedDay, studentId, isAdmin, dayQ]);
+
+  const remove = useCallback(async (r: Attendance) => {
+    if (!(await confirmDelete(r))) return;
+    try {
+      await deleteAttendance(r.id);
+      await reload();
+    } catch (e) {
+      window.alert((e as Error).message);
+    }
+  }, [reload]);
 
   useEffect(() => { void reload(); }, [reload]);
   useEffect(() => { api<Student[]>("/api/students").then(setStudents).catch(() => {}); }, []);
@@ -68,31 +81,31 @@ export default function DashboardPage() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        <h1 className="mr-auto text-2xl font-bold">แดชบอร์ด</h1>
-        <Select className="w-64" value={studentId ?? ""} onChange={(e) => setStudentId(e.target.value ? Number(e.target.value) : null)} aria-label="กรองตามนักเรียน">
-          <option value="">ดูนักเรียนทุกคน</option>
+        <h1 className="mr-auto text-2xl font-bold">Dashboard</h1>
+        <Select className="w-64" value={studentId ?? ""} onChange={(e) => setStudentId(e.target.value ? Number(e.target.value) : null)} aria-label="Filter by student">
+          <option value="">All students</option>
           {students.map((s) => <option key={s.id} value={s.id}>{s.nickname} · {s.first_name} ({s.student_code})</option>)}
         </Select>
-        <Button onClick={() => setManual(true)}><ClipboardEdit className="h-4 w-4" />เช็คชื่อแบบแมนนวล</Button>
+        <Button onClick={() => setManual(true)}><ClipboardEdit className="h-4 w-4" />Manual check-in</Button>
       </div>
 
       <div className="grid gap-3 sm:grid-cols-4">
-        <StatCard label="วันนี้มาเรียน" value={todaySummary?.present ?? 0} />
-        <StatCard label="วันนี้ลา / ขาด" value={`${todaySummary?.leave ?? 0} / ${todaySummary?.absent ?? 0}`} />
-        <StatCard label={`รวมเดือน ${THAI_MONTHS[ym.m - 1]} (คน-ครั้ง)`} value={month?.total_present ?? 0} />
-        <StatCard label="ลืมสแกนออก (รอแก้ไข)" value={forgotten.length} warn={forgotten.length > 0} />
+        <StatCard label="Present today" value={todaySummary?.present ?? 0} />
+        <StatCard label="Leave / absent today" value={`${todaySummary?.leave ?? 0} / ${todaySummary?.absent ?? 0}`} />
+        <StatCard label={`Check-ins in ${THAI_MONTHS[ym.m - 1]}`} value={month?.total_present ?? 0} />
+        <StatCard label="Forgot to check out" value={forgotten.length} warn={forgotten.length > 0} />
       </div>
 
       {isAdmin && money && (
         <Card className="border-emerald-200 bg-emerald-50/50">
           <CardContent className="flex flex-wrap items-center gap-x-8 gap-y-2 p-4 text-sm">
-            <div className="font-semibold">เงิน · {THAI_MONTHS[ym.m - 1]}</div>
-            <div>เงินรับเข้า <b className="text-lg">{baht(money.net)} ฿</b></div>
-            <div>รายได้จากการเรียน <b>{baht(money.earned)}</b></div>
-            <div>ค่าสอนครู (ถึงวันนี้) <b>{baht(money.teacher_pay)}</b></div>
-            <div>กำไร <b className={cn("text-lg", money.profit < 0 && "text-red-600")}>{baht(money.profit)} ฿</b></div>
-            {money.outstanding > 0 && <div>ค้างชำระทั้งหมด <b className="text-red-600">{baht(money.outstanding)} ฿</b></div>}
-            <Link to="/reports/revenue" className="ml-auto text-primary hover:underline">ดูรายงาน →</Link>
+            <div className="font-semibold">Money · {THAI_MONTHS[ym.m - 1]}</div>
+            <div>Cash in <b className="text-lg">{baht(money.net)} ฿</b></div>
+            <div>Revenue <b>{baht(money.earned)}</b></div>
+            <div>Teacher pay <b>{baht(money.teacher_pay)}</b></div>
+            <div>Net <b className={cn("text-lg", money.profit < 0 && "text-red-600")}>{baht(money.profit)} ฿</b></div>
+            {money.outstanding > 0 && <div>Outstanding <b className="text-red-600">{baht(money.outstanding)} ฿</b></div>}
+            <Link to="/reports/courses" className="ml-auto text-primary hover:underline">Reports →</Link>
           </CardContent>
         </Card>
       )}
@@ -109,7 +122,7 @@ export default function DashboardPage() {
             </div>
             <div><span className="text-2xl font-bold">{studentMonth.days_present}</span> วันที่มาเรียน</div>
             <div><span className="text-2xl font-bold">{hoursLabel(studentMonth.total_hours)}</span> รวมชั่วโมง</div>
-            <Button variant="ghost" size="sm" className="ml-auto" onClick={() => setStudentId(null)}><X className="h-4 w-4" />ล้างตัวกรอง</Button>
+            <Button variant="ghost" size="sm" className="ml-auto" onClick={() => setStudentId(null)}><X className="h-4 w-4" />Clear filter</Button>
           </CardContent>
         </Card>
       )}
@@ -117,9 +130,9 @@ export default function DashboardPage() {
       <div className="grid gap-4 xl:grid-cols-[1.1fr_1fr]">
         <Card>
           <CardHeader className="flex-row items-center justify-between">
-            <Button variant="ghost" size="icon" onClick={() => shift(-1)} aria-label="เดือนก่อน"><ChevronLeft className="h-5 w-5" /></Button>
+            <Button variant="ghost" size="icon" onClick={() => shift(-1)} aria-label="Previous month"><ChevronLeft className="h-5 w-5" /></Button>
             <CardTitle>{THAI_MONTHS[ym.m - 1]} {ym.y + 543}</CardTitle>
-            <Button variant="ghost" size="icon" onClick={() => shift(1)} aria-label="เดือนถัดไป"><ChevronRight className="h-5 w-5" /></Button>
+            <Button variant="ghost" size="icon" onClick={() => shift(1)} aria-label="Next month"><ChevronRight className="h-5 w-5" /></Button>
           </CardHeader>
           <CardContent>
             <div className="grid grid-cols-7 gap-1 text-center text-xs text-muted-foreground">
@@ -159,32 +172,33 @@ export default function DashboardPage() {
             <CardTitle>{fmtThaiDate(selectedDay)}</CardTitle>
             {day && (
               <div className="flex gap-2 text-sm">
-                <Badge variant="success">มาเรียน {day.present}</Badge>
-                <Badge variant="warning">ลา {day.leave}</Badge>
-                <Badge variant="danger">ขาด {day.absent}</Badge>
-                {day.forgot_checkout > 0 && <Badge variant="warning">ลืมสแกนออก {day.forgot_checkout}</Badge>}
+                <Badge variant="success">Present {day.present}</Badge>
+                <Badge variant="warning">Leave {day.leave}</Badge>
+                <Badge variant="danger">Absent {day.absent}</Badge>
+                {day.forgot_checkout > 0 && <Badge variant="warning">No check-out {day.forgot_checkout}</Badge>}
               </div>
             )}
+            <SearchBox onSearch={onDaySearch} placeholder="Search student, course…" className="max-w-none pt-2" />
           </CardHeader>
           <CardContent className="p-0">
-            <RecordsTable records={(day?.records ?? []).filter((r) => !studentId || r.student_id === studentId)} onEdit={setEditing} />
+            <RecordsTable records={(day?.records ?? []).filter((r) => !studentId || r.student_id === studentId)} onEdit={setEditing} onDelete={(r) => void remove(r)} />
           </CardContent>
         </Card>
       </div>
 
       {forgotten.length > 0 && (
         <Card className="border-amber-300">
-          <CardHeader><CardTitle className="text-amber-700">⚠ ลืมสแกนออก — กรุณาแก้ไขเวลาออก</CardTitle></CardHeader>
-          <CardContent className="p-0"><RecordsTable records={forgotten} onEdit={setEditing} showDate /></CardContent>
+          <CardHeader><CardTitle className="text-amber-700">⚠ Forgot to check out</CardTitle></CardHeader>
+          <CardContent className="p-0"><RecordsTable records={forgotten} onEdit={setEditing} onDelete={(r) => void remove(r)} showDate /></CardContent>
         </Card>
       )}
 
       {alerts.length > 0 && (
         <Card className="border-amber-300">
-          <CardHeader><CardTitle className="text-amber-700">แพ็กเกจใกล้หมด / หมดแล้ว / หมดอายุ</CardTitle></CardHeader>
+          <CardHeader><CardTitle className="text-amber-700">Packages running low / used up / expired</CardTitle></CardHeader>
           <CardContent className="p-0">
             <Table>
-              <THead><tr><Th>นักเรียน</Th><Th>คอร์ส</Th><Th>สถานะ</Th></tr></THead>
+              <THead><tr><Th>Student</Th><Th>Course</Th><Th>Status</Th></tr></THead>
               <TBody>
                 {alerts.map((p) => (
                   <tr key={p.id}>
@@ -216,13 +230,15 @@ function StatCard({ label, value, warn }: { label: string; value: number | strin
   );
 }
 
-function RecordsTable({ records, onEdit, showDate }: { records: Attendance[]; onEdit: (r: Attendance) => void; showDate?: boolean }) {
+function RecordsTable({ records, onEdit, onDelete, showDate }: {
+  records: Attendance[]; onEdit: (r: Attendance) => void; onDelete: (r: Attendance) => void; showDate?: boolean;
+}) {
   return (
     <Table>
       <THead>
         <tr>
-          {showDate && <Th>วันที่</Th>}
-          <Th>นักเรียน</Th><Th>สถานะ</Th><Th>เข้า</Th><Th>ออก</Th><Th>ชม.</Th><Th>แพ็กเกจ</Th><Th>วิธี</Th><Th></Th>
+          {showDate && <Th>Date</Th>}
+          <Th>Student</Th><Th>Status</Th><Th>In</Th><Th>Out</Th><Th>Hours</Th><Th>Package</Th><Th>Method</Th><Th></Th>
         </tr>
       </THead>
       <TBody>
@@ -235,8 +251,7 @@ function RecordsTable({ records, onEdit, showDate }: { records: Attendance[]; on
             </Td>
             <Td>
               <Badge variant={r.status === "present" ? "success" : r.status === "leave" ? "warning" : "danger"}>{STATUS_LABEL[r.status]}</Badge>
-              {r.forgot_checkout && <Badge variant="warning" className="ml-1">ลืมสแกนออก</Badge>}
-              {r.edited && <Badge variant="muted" className="ml-1">แก้ไขแล้ว</Badge>}
+              {r.forgot_checkout && <Badge variant="warning" className="ml-1">No check-out</Badge>}
               {r.makeup_for_id && <Badge className="ml-1">ชดเชย</Badge>}
             </Td>
             <Td>{fmtTime(r.check_in_at)}</Td>
@@ -252,11 +267,14 @@ function RecordsTable({ records, onEdit, showDate }: { records: Attendance[]; on
                 <span className="text-muted-foreground">รายครั้ง{r.fee != null ? ` ${r.fee}฿` : ""}</span>
               )}
             </Td>
-            <Td className="text-xs">{r.method === "qr" ? "QR" : "แมนนวล"}</Td>
-            <Td><Button size="sm" variant="ghost" onClick={() => onEdit(r)}><Pencil className="h-4 w-4" />แก้ไข</Button></Td>
+            <Td className="text-xs">{r.method === "qr" ? "QR" : "Manual"}</Td>
+            <Td className="whitespace-nowrap text-right">
+              <Button size="sm" variant="ghost" onClick={() => onEdit(r)}><Pencil className="h-4 w-4" />Edit</Button>
+              <Button size="sm" variant="ghost" className="text-destructive" onClick={() => onDelete(r)} aria-label="Delete"><Trash2 className="h-4 w-4" /></Button>
+            </Td>
           </tr>
         ))}
-        {!records.length && <tr><Td colSpan={9} className="py-8 text-center text-muted-foreground">ไม่มีรายการ</Td></tr>}
+        {!records.length && <tr><Td colSpan={9} className="py-8 text-center text-muted-foreground">No records</Td></tr>}
       </TBody>
     </Table>
   );
@@ -269,7 +287,7 @@ function MissingFeesCard({ items, onSaved }: { items: MissingFee[]; onSaved: () 
   async function save(id: number) {
     setError("");
     try {
-      await api(`/api/attendance/${id}`, { method: "PATCH", json: { fee: Number(fees[id]), reason: "กรอกค่าเรียนรายครั้ง" } });
+      await api(`/api/attendance/${id}`, { method: "PATCH", json: { fee: Number(fees[id]) } });
       onSaved();
     } catch (err) {
       setError((err as Error).message);
@@ -281,7 +299,7 @@ function MissingFeesCard({ items, onSaved }: { items: MissingFee[]; onSaved: () 
       <CardContent className="p-0">
         {error && <p className="px-4 text-sm text-destructive">{error}</p>}
         <Table>
-          <THead><tr><Th>วันที่</Th><Th>นักเรียน</Th><Th>เวลาเข้า</Th><Th>ชม.</Th><Th>ค่าเรียน (บาท)</Th></tr></THead>
+          <THead><tr><Th>Date</Th><Th>Student</Th><Th>Check-in</Th><Th>Hours</Th><Th>Fee (฿)</Th></tr></THead>
           <TBody>
             {items.map((m) => (
               <tr key={m.attendance_id}>
@@ -293,7 +311,7 @@ function MissingFeesCard({ items, onSaved }: { items: MissingFee[]; onSaved: () 
                   <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); void save(m.attendance_id); }}>
                     <Input type="number" min="0" step="0.01" required className="h-8 w-28" value={fees[m.attendance_id] ?? ""}
                       onChange={(e) => setFees({ ...fees, [m.attendance_id]: e.target.value })} aria-label={`ค่าเรียน ${m.nickname}`} />
-                    <Button size="sm" type="submit">บันทึก</Button>
+                    <Button size="sm" type="submit">Save</Button>
                   </form>
                 </Td>
               </tr>
@@ -315,7 +333,7 @@ function OutstandingCard({ items }: { items: Outstanding[] }) {
       </CardHeader>
       <CardContent className="p-0">
         <Table>
-          <THead><tr><Th>นักเรียน</Th><Th>แพ็กเกจ</Th><Th className="text-right">ค้างชำระ</Th><Th className="text-right">เรียนแล้วยังไม่จ่าย</Th></tr></THead>
+          <THead><tr><Th>Student</Th><Th>Package</Th><Th className="text-right">Outstanding</Th><Th className="text-right">Taken, not paid</Th></tr></THead>
           <TBody>
             {items.map((o) => (
               <tr key={o.student_id}>

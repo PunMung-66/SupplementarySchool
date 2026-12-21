@@ -8,9 +8,9 @@ from fastapi import APIRouter, Response
 from ..config import settings
 from ..deps import AdminDep, NowDep, ReportServiceDep, StaffDep
 from ..schemas import (
-    MissingFeeOut, MoneySummaryOut, PayAdjustmentIn, PayAdjustmentOut, PayReportOut, RevenueOut, VoidIn,
+    CheckinReportOut, CourseRevenueOut, MissingFeeOut, MoneySummaryOut, PayAdjustmentIn, PayAdjustmentOut, PayReportOut, RevenueOut, VoidIn,
 )
-from ..services.excel import pay_xlsx, revenue_xlsx
+from ..services.excel import checkins_xlsx, course_xlsx, pay_xlsx, revenue_xlsx
 
 router = APIRouter(prefix="/api", tags=["reports"])
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -19,6 +19,28 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 def _xlsx(data: bytes, filename: str) -> Response:
     return Response(data, media_type=XLSX,
                     headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"})
+
+
+@router.get("/reports/by-course", response_model=CourseRevenueOut)
+def by_course(start: date, end: date, _: AdminDep, svc: ReportServiceDep, now: NowDep, q: str | None = None):
+    """Revenue by course: value of classes taken minus teacher pay."""
+    return svc.by_course(start, end, now, q)
+
+
+@router.get("/reports/by-course.xlsx")
+def by_course_excel(start: date, end: date, _: AdminDep, svc: ReportServiceDep, now: NowDep, q: str | None = None):
+    return _xlsx(course_xlsx(svc.by_course(start, end, now, q), settings.school_name), f"revenue_by_course_{start}_{end}.xlsx")
+
+
+@router.get("/reports/checkins", response_model=CheckinReportOut)
+def checkins(start: date, end: date, _: AdminDep, svc: ReportServiceDep, q: str | None = None):
+    """Each check-in that earned money: student, course, teacher, amount, payment status."""
+    return svc.checkins(start, end, q)
+
+
+@router.get("/reports/checkins.xlsx")
+def checkins_excel(start: date, end: date, _: AdminDep, svc: ReportServiceDep, q: str | None = None):
+    return _xlsx(checkins_xlsx(svc.checkins(start, end, q), settings.school_name), f"checkin_revenue_{start}_{end}.xlsx")
 
 
 @router.get("/reports/revenue", response_model=RevenueOut)

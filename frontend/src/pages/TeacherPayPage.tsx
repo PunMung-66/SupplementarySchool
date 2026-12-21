@@ -26,14 +26,14 @@ export default function TeacherPayPage() {
   return (
     <div className="space-y-4">
       <div className="no-print flex flex-wrap items-center gap-2">
-        <h1 className="mr-auto text-2xl font-bold">ค่าสอนครู</h1>
-        <Button size="icon" variant="outline" onClick={() => shift(-1)} title="เดือนก่อน"><ChevronLeft className="h-4 w-4" /></Button>
+        <h1 className="mr-auto text-2xl font-bold">Teacher pay</h1>
+        <Button size="icon" variant="outline" onClick={() => shift(-1)} title="Previous month"><ChevronLeft className="h-4 w-4" /></Button>
         <div className="min-w-36 text-center font-semibold">{period}</div>
-        <Button size="icon" variant="outline" onClick={() => shift(1)} title="เดือนถัดไป"><ChevronRight className="h-4 w-4" /></Button>
+        <Button size="icon" variant="outline" onClick={() => shift(1)} title="Next month"><ChevronRight className="h-4 w-4" /></Button>
         <Button variant="outline" asChild>
           <a href={`/api/reports/teacher-pay.xlsx?year=${ym.y}&month=${ym.m}`}><FileSpreadsheet className="h-4 w-4" />Excel</a>
         </Button>
-        <Button variant="outline" onClick={() => window.print()}><Printer className="h-4 w-4" />พิมพ์ / PDF</Button>
+        <Button variant="outline" onClick={() => window.print()}><Printer className="h-4 w-4" />Print / PDF</Button>
       </div>
 
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -45,7 +45,7 @@ export default function TeacherPayPage() {
         <Card>
           <CardContent className="p-0">
             <Table>
-              <THead><tr><Th>ครู</Th><Th>คิดแบบ</Th><Th className="text-right">คาบ</Th><Th className="text-right">ชม.</Th><Th className="text-right">ค่าสอน</Th><Th className="text-right">ปรับ</Th><Th className="text-right">รวมจ่าย</Th></tr></THead>
+              <THead><tr><Th>Teacher</Th><Th>Pay type</Th><Th className="text-right">Sessions</Th><Th className="text-right">Hours</Th><Th className="text-right">Pay</Th><Th className="text-right">Adjust</Th><Th className="text-right">Total pay</Th></tr></THead>
               <TBody>
                 {report.teachers.map((t) => (
                   <tr key={t.teacher_id}>
@@ -69,10 +69,10 @@ export default function TeacherPayPage() {
           <CardContent className="space-y-3 p-4">
             <div className="flex flex-wrap items-baseline gap-2">
               <h3 className="mr-auto text-lg font-bold">{t.name} <span className="text-base font-normal">{baht(t.total)} ฿</span></h3>
-              <Button size="sm" variant="outline" className="no-print" onClick={() => setAdding(t)}><Plus className="h-4 w-4" />ปรับเพิ่ม/ลด</Button>
+              <Button size="sm" variant="outline" className="no-print" onClick={() => setAdding(t)}><Plus className="h-4 w-4" />Bonus / deduction</Button>
             </div>
             <Table>
-              <THead><tr><Th>วันที่</Th><Th>คลาส</Th><Th>เวลา</Th><Th className="text-right">นักเรียนมา</Th><Th className="text-right">ชม.</Th><Th className="text-right">บาท</Th></tr></THead>
+              <THead><tr><Th>Date</Th><Th>Class</Th><Th>Time</Th><Th className="text-right">Present</Th><Th className="text-right">Hours</Th><Th className="text-right">Baht</Th></tr></THead>
               <TBody>
                 {t.lines.map((ln) => (
                   <tr key={`${ln.kind}-${ln.session_id ?? ln.attendance_id}`} className={cn(!ln.paid && "text-muted-foreground opacity-60")}>
@@ -88,13 +88,13 @@ export default function TeacherPayPage() {
                 <tr className="bg-muted/50 font-semibold"><Td colSpan={4}>ค่าสอน {t.sessions} คาบ</Td><Td className="text-right">{baht(t.hours)}</Td><Td className="text-right font-mono">{baht(t.base)}</Td></tr>
                 {t.adjustments.map((a) => (
                   <tr key={`adj-${a.id}`} className={cn(a.voided_at && "text-muted-foreground line-through print-hide")}>
-                    <Td>ปรับ</Td>
+                    <Td>Adjust</Td>
                     <Td colSpan={3}>{a.reason} <span className="text-xs text-muted-foreground">· {a.created_by_name}{a.voided_at && ` · ยกเลิกโดย ${a.voided_by_name}: ${a.void_reason}`}</span></Td>
-                    <Td>{!a.voided_at && <Button size="sm" variant="ghost" className="no-print" onClick={() => setVoiding(a)} title="ยกเลิกรายการ"><Undo2 className="h-4 w-4" /></Button>}</Td>
+                    <Td>{!a.voided_at && <Button size="sm" variant="ghost" className="no-print" onClick={() => setVoiding(a)} title="Void"><Undo2 className="h-4 w-4" /></Button>}</Td>
                     <Td className={cn("text-right font-mono", a.amount < 0 && "text-red-600")}>{baht(a.amount)}</Td>
                   </tr>
                 ))}
-                <tr className="font-bold"><Td colSpan={5}>รวมจ่าย</Td><Td className="text-right font-mono">{baht(t.total)}</Td></tr>
+                <tr className="font-bold"><Td colSpan={5}>Total pay</Td><Td className="text-right font-mono">{baht(t.total)}</Td></tr>
               </TBody>
             </Table>
           </CardContent>
@@ -131,12 +131,12 @@ function AdjustDialog({ teacher, year, month, onClose, onSaved }: { teacher: Tea
           <DialogDescription>ค่าบวก = โบนัส / เพิ่ม, ค่าลบ = หัก · บันทึกแล้วลบไม่ได้ (ยกเลิกได้ พร้อมเหตุผล)</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-3">
-          <Field label="จำนวนเงิน (บาท) *"><Input required type="number" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="เช่น 500 หรือ -200" /></Field>
-          <Field label="เหตุผล *"><Input required value={reason} onChange={(e) => setReason(e.target.value)} placeholder="เช่น โบนัสช่วงสอบ" /></Field>
+          <Field label="Amount (฿) *"><Input required type="number" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="เช่น 500 หรือ -200" /></Field>
+          <Field label="Reason"><Input required value={reason} onChange={(e) => setReason(e.target.value)} placeholder="เช่น โบนัสช่วงสอบ" /></Field>
           {error && <p className="text-sm text-destructive">{error}</p>}
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={onClose}>ยกเลิก</Button>
-            <Button type="submit">บันทึก</Button>
+            <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+            <Button type="submit">Save</Button>
           </div>
         </form>
       </DialogContent>
@@ -165,11 +165,11 @@ function VoidDialog({ adj, onClose, onSaved }: { adj: PayAdjustment; onClose: ()
           <DialogDescription>{adj.reason} · รายการจะยังแสดงไว้ (ขีดฆ่า) เพื่อเป็นประวัติ</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-3">
-          <Field label="เหตุผลที่ยกเลิก *"><Input required value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
+          <Field label="Reason"><Input required value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
           {error && <p className="text-sm text-destructive">{error}</p>}
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={onClose}>ปิด</Button>
-            <Button type="submit" variant="destructive">ยกเลิกรายการ</Button>
+            <Button type="button" variant="outline" onClick={onClose}>Close</Button>
+            <Button type="submit" variant="destructive">Void</Button>
           </div>
         </form>
       </DialogContent>

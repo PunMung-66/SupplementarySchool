@@ -9,6 +9,7 @@ from ..timeutil import local_date
 from ..schemas import DayDetailOut, DaySummary, MonthSummaryOut, StudentMonthOut
 from .attendance import AttendanceService, count_by_status
 from .students import StudentService
+from .search import matches
 
 
 def month_range(year: int, month: int) -> tuple[date, date]:
@@ -36,9 +37,11 @@ class DashboardService:
         ]
         return MonthSummaryOut(year=year, month=month, days=days, total_present=sum(d.present for d in days))
 
-    def day(self, day: date, now: datetime) -> DayDetailOut:
+    def day(self, day: date, now: datetime, q: str | None = None) -> DayDetailOut:
         recs = self.attendance.in_range(day, day + timedelta(days=1))
-        return DayDetailOut(date=day, **count_by_status(recs, local_date(now)), records=self.attendance_svc.records_out(recs, now))
+        out = [r for r in self.attendance_svc.records_out(recs, now)
+               if matches(q, r.student_nickname, r.student_code, r.course_name, r.note)]
+        return DayDetailOut(date=day, **count_by_status(recs, local_date(now)), records=out)
 
     def student_month(self, student_id: int, year: int, month: int, now: datetime) -> StudentMonthOut:
         student = self.students.get(student_id)

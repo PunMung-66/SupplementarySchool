@@ -167,10 +167,10 @@ def _present(client, s, day="2026-12-20", cin="16:00", cout="18:00"):
     return r.json()
 
 
-def test_edit_requires_reason(client, make_student):
+def test_edit_reason_is_optional(client, make_student):
     a = _present(client, make_student())
-    assert client.patch(f"/api/attendance/{a['id']}", json={"billable_hours": 1}).status_code == 422
-    assert client.patch(f"/api/attendance/{a['id']}", json={"billable_hours": 1, "reason": "   "}).status_code == 422
+    r = client.patch(f"/api/attendance/{a['id']}", json={"billable_hours": 1})
+    assert r.status_code == 200 and r.json()["billable_hours"] == 1
 
 
 def test_edit_writes_history(client, make_student, admin_user):

@@ -3,12 +3,14 @@ from fastapi import APIRouter
 from ..deps import CourseServiceDep, NowDep, QuotaServiceDep, StaffDep
 from ..schemas import CourseIn, CourseOut, CourseUpdate, EnrollmentCreate, EnrollmentOut, EnrollmentUpdate, LedgerOut, QuotaAdjustIn
 
+from ..services.search import search
+
 router = APIRouter(prefix="/api", tags=["courses & packages"])
 
 
 @router.get("/courses", response_model=list[CourseOut])
-def list_courses(_: StaffDep, svc: CourseServiceDep, active_only: bool = False):
-    return svc.list(active_only)
+def list_courses(_: StaffDep, svc: CourseServiceDep, active_only: bool = False, q: str | None = None):
+    return search(svc.list(active_only), q, "name", "subject", "level")
 
 
 @router.post("/courses", response_model=CourseOut, status_code=201)

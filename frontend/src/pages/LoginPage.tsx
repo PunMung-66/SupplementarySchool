@@ -33,8 +33,8 @@ export default function LoginPage() {
         </CardHeader>
         <CardContent>
           <form onSubmit={submit} className="space-y-4">
-            <Field label="ชื่อผู้ใช้"><Input value={username} onChange={(e) => setUsername(e.target.value)} autoFocus required /></Field>
-            <Field label="รหัสผ่าน"><Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required /></Field>
+            <Field label="Username"><Input value={username} onChange={(e) => setUsername(e.target.value)} autoFocus required /></Field>
+            <Field label="Password"><Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required /></Field>
             {error && <p className="text-sm text-destructive">{error}</p>}
             <Button type="submit" className="w-full" disabled={busy}>{busy ? "กำลังเข้าสู่ระบบ…" : "เข้าสู่ระบบ"}</Button>
           </form>

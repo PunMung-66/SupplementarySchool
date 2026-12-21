@@ -29,11 +29,12 @@ from ..repositories.payments import PaymentRepository
 from ..repositories.reports import ReportRepository
 from ..repositories.schedule import TeacherRepository
 from ..schemas import (
-    MissingFeeOut, MoneySummaryOut, PayAdjustmentIn, PayAdjustmentOut, PayLine, PayReportOut, RevenueGroup,
+    CheckinReportOut, CheckinRow, CourseRevenueOut, CourseRevenueRow, MissingFeeOut, MoneySummaryOut, PayAdjustmentIn, PayAdjustmentOut, PayLine, PayReportOut, RevenueGroup,
     RevenueLine, RevenueOut, TeacherPayOut, VoidIn,
 )
 from ..timeutil import local_date
-from .money import unit_price
+from .money import fifo, summarize, unit_price
+from .search import matches
 from .payments import PaymentService
 from .quota import QuotaService, day_start
 from .schedule import ScheduleService
@@ -162,6 +163,94 @@ class ReportService:
             by_teacher=sorted((a.to_group(k) for k, a in by_teacher.items()), key=lambda g: (-g.earned, -g.net)),
             lines=lines, debtors=debtors,
         )
+
+    # ---------- simple tables ----------
+    def _check_range(self, start: date, end: date) -> None:
+        if end < start or (end - start).days > MAX_DAYS:
+            raise Invalid("ช่วงวันที่ไม่ถูกต้อง")
+
+    def _coverage_states(self, enrollment_ids: set[int]) -> dict[int, str]:
+        """attendance_id -> paid / partial / unpaid, by FIFO over each package's whole history."""
+        if not self.payments or not enrollment_ids:
+            return {}
+        paid = self.payments.paid_totals(enrollment_ids)
+        refunded = self.payments.refunded_totals(enrollment_ids)
+        used = self.payments.used_units(enrollment_ids)
+        enrs = self.quota.enrollments.by_ids(enrollment_ids) if self.quota else {}
+        out: dict[int, str] = {}
+        for eid, enr in enrs.items():
+            ps = summarize(enr.price, enr.quota_total, paid.get(eid, ZERO), refunded.get(eid, ZERO), used.get(eid, ZERO))
+            for row in fifo(self.payments.usage(eid), ps.paid_units, ps.unit_price):
+                out[row["attendance_id"]] = row["state"]
+        return out
+
+    def checkins(self, start: date, end: date, q: str | None = None) -> CheckinReportOut:
+        """One row per check-in that earned money in the range (package use or pay-per-visit fee)."""
+        self._check_range(start, end)
+        teachers = self.reports.teacher_names()
+        earned = self.reports.earned_rows(start, end)
+        states = self._coverage_states({enr.id for _, enr, _, _, _, _ in earned})
+        rows: list[CheckinRow] = []
+        for rec, enr, course, st, class_teacher, units in earned:
+            rows.append(CheckinRow(
+                attendance_id=rec.id, date=rec.attend_date, student_id=st.id, student_code=st.student_code,
+                nickname=st.nickname, course_name=course.name, kind="package",
+                teacher_name=teachers.get(rec.teacher_id or class_teacher),
+                hours=float(rec.billable_hours) if rec.billable_hours is not None else None,
+                units=float(units), unit=course.quota_unit, amount=money(units * unit_price(enr.price, enr.quota_total)),
+                pay_state=states.get(rec.id, "paid"),
+            ))
+        for rec, st, course_name in self.reports.visit_fees(start, end):
+            rows.append(CheckinRow(
+                attendance_id=rec.id, date=rec.attend_date, student_id=st.id, student_code=st.student_code,
+                nickname=st.nickname, course_name=course_name or NO_COURSE, kind="visit",
+                teacher_name=teachers.get(rec.teacher_id),
+                hours=float(rec.billable_hours) if rec.billable_hours is not None else None,
+                units=0, unit=None, amount=money(rec.fee), pay_state="paid",
+            ))
+        rows = [r for r in rows if matches(q, r.nickname, r.student_code, r.course_name, r.teacher_name)]
+        rows.sort(key=lambda r: (r.date, r.nickname, r.attendance_id))
+        return CheckinReportOut(
+            start=start, end=end, rows=rows, total=money(sum((Decimal(str(r.amount)) for r in rows), ZERO)),
+            unpaid_total=money(sum((Decimal(str(r.amount)) for r in rows if r.pay_state != "paid"), ZERO)),
+        )
+
+    def by_course(self, start: date, end: date, now: datetime, q: str | None = None) -> CourseRevenueOut:
+        """One row per course: who came, value of classes taken, teacher pay for them, and what is left."""
+        self._check_range(start, end)
+        acc: dict[str, dict] = defaultdict(lambda: {"students": set(), "checkins": 0, "sessions": 0, "hours": ZERO,
+                                                    "earned": ZERO, "pay": ZERO})
+        for r in self.checkins(start, end).rows:
+            a = acc[r.course_name]
+            a["students"].add(r.student_id)
+            a["checkins"] += 1
+            a["earned"] += Decimal(str(r.amount))
+        for _, ln in self._pay_lines(start, min(end, local_date(now))):
+            if ln.paid:
+                a = acc[ln.course_name or NO_COURSE]
+                a["sessions"] += 1
+                a["hours"] += Decimal(str(ln.hours))
+                a["pay"] += Decimal(str(ln.amount))
+        y, m = start.year, start.month
+        while (y, m) <= (end.year, end.month):  # bonuses / deductions: whole months only
+            first, last = month_bounds(y, m)
+            if start <= first and last <= end:
+                for adj in self.reports.adjustments(y, m):
+                    if adj.voided_at is None:
+                        acc[ADJ_COURSE]["pay"] += Decimal(adj.amount)
+            y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+
+        def row(name: str, a: dict) -> CourseRevenueRow:
+            return CourseRevenueRow(course=name, students=len(a["students"]), checkins=a["checkins"], sessions=a["sessions"],
+                                    hours=money(a["hours"]), earned=money(a["earned"]), teacher_pay=money(a["pay"]),
+                                    net=money(a["earned"] - a["pay"]))
+        rows = sorted((row(k, a) for k, a in acc.items() if matches(q, k)), key=lambda r: (-r.earned, r.course))
+        total = {"students": set().union(*(acc[r.course]["students"] for r in rows)) if rows else set(),
+                 "checkins": sum(r.checkins for r in rows), "sessions": sum(r.sessions for r in rows),
+                 "hours": sum((Decimal(str(r.hours)) for r in rows), ZERO),
+                 "earned": sum((Decimal(str(r.earned)) for r in rows), ZERO),
+                 "pay": sum((Decimal(str(r.teacher_pay)) for r in rows), ZERO)}
+        return CourseRevenueOut(start=start, end=end, rows=rows, total=row("รวม", total))
 
     # ---------- teacher pay ----------
     def _pay_lines(self, first: date, until: date) -> list[tuple[int, PayLine]]:

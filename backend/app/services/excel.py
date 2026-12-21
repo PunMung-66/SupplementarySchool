@@ -102,3 +102,29 @@ def pay_xlsx(rep: PayReportOut, school: str) -> bytes:
             if not isinstance(row[0].value, str):
                 row[0].number_format = "dd/mm/yyyy"
     return _bytes(wb)
+
+
+STATE_TH = {"paid": "จ่ายแล้ว", "partial": "จ่ายบางส่วน", "unpaid": "ยังไม่จ่าย"}
+
+
+def course_xlsx(rep, school: str) -> bytes:
+    wb = Workbook()
+    rows = [[r.course, r.students, r.checkins, r.sessions, r.hours, r.earned, r.teacher_pay, r.net] for r in rep.rows]
+    t = rep.total
+    rows.append(["Total", t.students, t.checkins, t.sessions, t.hours, t.earned, t.teacher_pay, t.net])
+    _sheet(wb.active, f"{school} · Revenue by course {rep.start} – {rep.end}",
+           ["Course", "Students", "Check-ins", "Sessions taught", "Hours taught", "Revenue", "Teacher pay", "Net"],
+           rows, {5, 6, 7})
+    wb.active.title = "Revenue by course"
+    return _bytes(wb)
+
+
+def checkins_xlsx(rep, school: str) -> bytes:
+    wb = Workbook()
+    rows = [[r.date, r.student_code, r.nickname, r.course_name, r.teacher_name or "", r.hours,
+             r.units if r.kind == "package" else "", r.amount, STATE_TH[r.pay_state]] for r in rep.rows]
+    rows.append(["Total", "", "", "", "", "", "", rep.total, ""])
+    _sheet(wb.active, f"{school} · Check-in revenue {rep.start} – {rep.end}",
+           ["Date", "Code", "Student", "Course", "Teacher", "Hours", "Units", "Amount", "Payment"], rows, {7})
+    wb.active.title = "Check-ins"
+    return _bytes(wb)

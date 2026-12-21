@@ -16,6 +16,7 @@ from .repositories.courses import CourseRepository
 from .repositories.enrollments import EnrollmentRepository
 from .repositories.payments import PaymentRepository
 from .repositories.reports import ReportRepository
+from .repositories.settings import SettingsRepository
 from .repositories.schedule import ClassRepository, RoomRepository, SessionRepository, TeacherRepository
 from .repositories.students import StudentRepository
 from .repositories.users import UserRepository
@@ -29,6 +30,7 @@ from .services.photo_storage import PhotoStorage
 from .services.quota import QuotaService
 from .services.payments import PaymentService
 from .services.reports import ReportService
+from .services.settings import SettingsService
 from .services.schedule import ResourceService, ScheduleService
 from .services.students import StudentService
 
@@ -200,3 +202,10 @@ StaffDep = Annotated[StaffUser, Depends(require_roles(Role.admin, Role.staff))]
 AdminDep = Annotated[StaffUser, Depends(require_roles(Role.admin))]
 # Timetable (read-only) is also open to teachers; they only see their own sessions.
 TimetableUserDep = Annotated[StaffUser, Depends(require_roles(Role.admin, Role.staff, Role.teacher))]
+
+
+def get_settings_service(s: SessionDep) -> SettingsService:
+    return SettingsService(SettingsRepository(s))
+
+
+SettingsServiceDep = Annotated[SettingsService, Depends(get_settings_service)]

@@ -1,10 +1,11 @@
-# ระบบเช็คชื่อ รร.สอนพิเศษครูหมวย · KM Attendance (Phase 1–4)
+# ระบบเช็คชื่อ รร.สอนพิเศษครูหมวย · KM Attendance (Phase 1–6)
 
 ระบบสำหรับเจ้าหน้าที่ (staff/admin) ของโรงเรียนกวดวิชา: จัดการนักเรียน, ออก/พิมพ์บัตรนักเรียนที่มี QR,
-สแกนเช็คชื่อเข้า-ออกด้วยกล้องหรือเครื่องสแกน USB, เช็คชื่อแบบแมนนวล, แก้ไขเวลาพร้อมประวัติ และแดชบอร์ดปฏิทิน
+สแกนเช็คชื่อเข้า-ออกด้วยกล้อง หรือพิมพ์รหัส/ชื่อนักเรียน, เช็คชื่อแบบแมนนวล, แก้ไข/ลบการเช็คชื่อ, แดชบอร์ดปฏิทิน, ตารางเรียน, ผ่อนชำระ และรายงานรายได้แบบตาราง
 
-Staff-only attendance system: students CRUD, printable QR student cards, webcam/USB scanning with
-check-in/check-out, manual check-in, audited edits and a calendar dashboard.
+Staff-only attendance system: students CRUD, printable QR student cards, webcam scanning or check-in by
+student ID / name, manual check-in, edit and delete check-ins, a calendar dashboard, timetable,
+installments and table reports.
 
 ## Stack
 - **Backend:** FastAPI + SQLModel (SQLAlchemy) + SQLite (WAL) + Alembic · argon2 passwords · JWT in an httpOnly cookie (or `Authorization: Bearer`)
@@ -119,7 +120,7 @@ npm run build
 ## Phase 4: accounts and money / บัญชีผู้ใช้ รายได้ ค่าสอน
 - **Roles:** `admin` = owner: everything, incl. money reports and accounts. `staff`: attendance, students, courses, schedule; no money reports, no accounts. `teacher`: own timetable only. The last active admin cannot be disabled or demoted.
 - **บัญชีผู้ใช้** (`/users`, admin): create, disable, reset password, link a teacher account to a teacher.
-- **Revenue** (`/reports/revenue`, admin), cash basis, Bangkok dates:
+- **Revenue** (Phase 4 page, replaced in Phase 6 by the two report tables; the data stays in `GET /api/reports/revenue`), cash basis, Bangkok dates:
   - package payments (full or installments, not voided), on the Bangkok date of `paid_at`;
   - pay-per-visit fees = `attendance.fee` of visits without a package, on `attend_date`;
   - refunds = ledger rows `refund` that carry an `amount` (enter it in "ปรับยอด → คืนเงิน" on the student page; quota change may be 0), negative.
@@ -137,6 +138,29 @@ npm run build
 - **Coverage (FIFO):** used classes are walked oldest first; each is "จ่ายแล้ว" until the paid units run out, a class can be "จ่ายบางส่วน", and the rest is "ยังไม่จ่าย". A later payment covers the oldest unpaid class first and the leftover carries (ทบ) to the next ones / future quota ("จ่ายล่วงหน้าเหลือ").
 - The scan screen shows a red warning when the class just used is not covered by payment. The dashboard and the student list show who owes money and who has taken classes not paid for yet.
 - **Revenue report** shows two things side by side: cash received (by payment date) and **earned revenue** (units used × unit price + pay-per-visit fees, by class date). **Profit** = earned − teacher pay for the same days, with profit per teaching hour, per course and per teacher. Monthly bonuses / deductions count when the whole month is in the range. Decimal maths, rounded to 2 dp for display only.
+
+## Phase 6: easier to use / ใช้งานง่ายขึ้น
+- **Look:** left sidebar (menu button on phones), Poppins + Prompt fonts bundled with the app (no internet needed), English for menus, headings and buttons; Thai stays for warnings and explanations.
+- **Theme** (`/settings`, owner): primary colour (presets or any colour) and light / dark mode, saved on the server (`app_settings`, migration **0007**) so every device looks the same. `GET /api/settings/theme` is public so the login page uses it too.
+- **Search** on every list, done on the server with `?q=` (all words must match, any order, ignores case): students, courses, teachers, rooms, classes, users, the dashboard's day records, and both report tables.
+- **Check-in page:** camera scan, or type a student ID (`KM-0001`) or nickname/name and pick from the list → same rules as a QR scan (`POST /api/scan` with `student_code` or `student_id`). The USB-scanner box is gone.
+- **Delete a check-in** (admin + staff, with a confirm dialog): the quota comes back as a new ledger row "ลบการเช็คชื่อวันที่ …"; reports and payment coverage follow automatically.
+- **Reasons are optional** when editing a check-in, adjusting quota or voiding a payment. The edit-history panel is gone from the screen (edits are still logged in `attendance_edits`).
+- **Reports** (owner), each one table with search, date range (This month / Last month / This year / Custom), Excel and Print:
+  - **Revenue by course** (`/reports/courses`): students, check-ins, sessions, hours, revenue earned from check-ins, teacher pay, net, total row. Pay-per-visit is its own row; monthly bonus/deduction is its own row.
+  - **Check-in revenue** (`/reports/checkins`): one row per present check-in: date, student, course or pay-per-visit, teacher, hours, quota used, amount, payment state (จ่ายแล้ว / บางส่วน / ยังไม่จ่าย by FIFO coverage).
+  - Teacher pay page and the old cash/outstanding data endpoints are kept.
+- **Demo data** (`seed-demo --full`): Oct 1 → yesterday, modelled on the paper notebook: teachers หมวย / Ben / OTWO / โอม, 3 rooms, 4 courses (incl. a 22-session package and an hourly one), 6 weekly classes, 20 students with nicknames, ~84 % present, leave/absent, make-ups, holidays, a substitute, walk-ins at 250 ฿/hr, installments, renewals and a bonus. It refuses to run if the database already has students. **Use a separate database:**
+
+```powershell
+cd backend
+$env:APP_DATABASE_URL="sqlite:///./data/demo.db"
+.venv\Scripts\python -m alembic upgrade head
+.venv\Scripts\python -m app.cli create-admin --username admin --name ครูหมวย
+.venv\Scripts\python -m app.cli seed-demo --full
+.venv\Scripts\python -m uvicorn app.main:app --port 8000
+```
+Close that window (or `Remove-Item Env:APP_DATABASE_URL`) to go back to the real database.
 
 - LINE notifications are not done yet: they need a LINE Official Account and channel token.
 

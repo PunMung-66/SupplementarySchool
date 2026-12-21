@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Pencil, Plus } from "lucide-react";
 import { api, UNIT_LABEL, type Course } from "@/lib/api";
+import { SearchBox } from "@/components/SearchBox";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Field, Input, Select } from "@/components/ui/input";
@@ -11,20 +12,23 @@ import { Table, TBody, THead, Td, Th } from "@/components/ui/table";
 export default function CoursesPage() {
   const [courses, setCourses] = useState<Course[]>([]);
   const [editing, setEditing] = useState<Course | "new" | null>(null);
-  const load = useCallback(async () => setCourses(await api<Course[]>("/api/courses")), []);
+  const [q, setQ] = useState("");
+  const onSearch = useCallback((v: string) => setQ(v), []);
+  const load = useCallback(async () => setCourses(await api<Course[]>(`/api/courses${q ? `?q=${encodeURIComponent(q)}` : ""}`)), [q]);
   useEffect(() => { void load(); }, [load]);
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-2">
-        <h1 className="mr-auto text-2xl font-bold">คอร์ส / แพ็กเกจ</h1>
-        <Button onClick={() => setEditing("new")}><Plus className="h-4 w-4" />เพิ่มคอร์ส</Button>
+      <div className="flex flex-wrap items-center gap-2">
+        <h1 className="mr-auto text-2xl font-bold">Courses</h1>
+        <SearchBox onSearch={onSearch} placeholder="Search course…" />
+        <Button onClick={() => setEditing("new")}><Plus className="h-4 w-4" />Add course</Button>
       </div>
       <Card>
         <CardContent className="p-0">
           <Table>
             <THead>
-              <tr><Th>ชื่อคอร์ส</Th><Th>วิชา</Th><Th>ระดับ</Th><Th>โควตา</Th><Th>ราคา</Th><Th>อายุ</Th><Th>ขาดเรียน</Th><Th>สถานะ</Th><Th></Th></tr>
+              <tr><Th>Course</Th><Th>Subject</Th><Th>Level</Th><Th>Quota</Th><Th>Price</Th><Th>Valid for</Th><Th>Absent counts</Th><Th>Status</Th><Th></Th></tr>
             </THead>
             <TBody>
               {courses.map((c) => (
@@ -36,8 +40,8 @@ export default function CoursesPage() {
                   <Td>{c.price.toLocaleString("th-TH")} ฿</Td>
                   <Td>{c.valid_days ? `${c.valid_days} วัน` : "ไม่หมดอายุ"}</Td>
                   <Td>{c.absent_deducts ? <Badge variant="warning">หักโควตา</Badge> : <span className="text-muted-foreground">ไม่หัก</span>}</Td>
-                  <Td>{c.is_active ? <Badge variant="success">เปิดขาย</Badge> : <Badge variant="muted">ปิด</Badge>}</Td>
-                  <Td><Button size="sm" variant="ghost" onClick={() => setEditing(c)}><Pencil className="h-4 w-4" />แก้ไข</Button></Td>
+                  <Td>{c.is_active ? <Badge variant="success">เปิดขาย</Badge> : <Badge variant="muted">Close</Badge>}</Td>
+                  <Td><Button size="sm" variant="ghost" onClick={() => setEditing(c)}><Pencil className="h-4 w-4" />Edit</Button></Td>
                 </tr>
               ))}
               {!courses.length && <tr><Td colSpan={9} className="py-10 text-center text-muted-foreground">ยังไม่มีคอร์ส</Td></tr>}
@@ -84,18 +88,18 @@ function CourseDialog({ course, onClose, onSaved }: { course: Course | null; onC
           <DialogDescription>เว้นวิชาว่าง = แพ็กเกจรวมใช้ได้ทุกวิชา · การแก้ราคา/โควตา ไม่กระทบแพ็กเกจที่ขายไปแล้ว</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="grid gap-3 sm:grid-cols-2">
-          <Field label="ชื่อคอร์ส *" className="sm:col-span-2"><Input value={f.name} onChange={set("name")} required placeholder="เช่น คณิต ม.1 10 ครั้ง" /></Field>
-          <Field label="วิชา"><Input value={f.subject} onChange={set("subject")} placeholder="ว่าง = ทุกวิชา" /></Field>
-          <Field label="ระดับ"><Input value={f.level} onChange={set("level")} placeholder="เช่น ม.1" /></Field>
-          <Field label="นับโควตาเป็น *">
+          <Field label="Course name *" className="sm:col-span-2"><Input value={f.name} onChange={set("name")} required placeholder="เช่น คณิต ม.1 10 ครั้ง" /></Field>
+          <Field label="Subject"><Input value={f.subject} onChange={set("subject")} placeholder="ว่าง = ทุกวิชา" /></Field>
+          <Field label="Level"><Input value={f.level} onChange={set("level")} placeholder="เช่น ม.1" /></Field>
+          <Field label="Quota unit *">
             <Select value={f.quota_unit} onChange={set("quota_unit")}>
-              <option value="session">ครั้ง</option>
-              <option value="hour">ชั่วโมง</option>
+              <option value="session">Sessions</option>
+              <option value="hour">Hours</option>
             </Select>
           </Field>
           <Field label={`จำนวน (${f.quota_unit === "session" ? "ครั้ง" : "ชั่วโมง"}) *`}><Input type="number" min="0.5" step="0.5" value={f.quota_amount} onChange={set("quota_amount")} required /></Field>
-          <Field label="ราคา (บาท) *"><Input type="number" min="0" value={f.price} onChange={set("price")} required /></Field>
-          <Field label="อายุแพ็กเกจ (วัน)"><Input type="number" min="1" value={f.valid_days} onChange={set("valid_days")} placeholder="ว่าง = ไม่หมดอายุ" /></Field>
+          <Field label="Price (฿) *"><Input type="number" min="0" value={f.price} onChange={set("price")} required /></Field>
+          <Field label="Valid for (days)"><Input type="number" min="1" value={f.valid_days} onChange={set("valid_days")} placeholder="ว่าง = ไม่หมดอายุ" /></Field>
           {f.quota_unit === "session" && (
             <label className="flex items-center gap-2 text-sm sm:col-span-2">
               <input type="checkbox" checked={f.absent_deducts} onChange={(e) => setF({ ...f, absent_deducts: e.target.checked })} />
@@ -108,8 +112,8 @@ function CourseDialog({ course, onClose, onSaved }: { course: Course | null; onC
           </label>
           {error && <p className="text-sm text-destructive sm:col-span-2">{error}</p>}
           <div className="flex justify-end gap-2 sm:col-span-2">
-            <Button type="button" variant="outline" onClick={onClose}>ยกเลิก</Button>
-            <Button type="submit">บันทึก</Button>
+            <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+            <Button type="submit">Save</Button>
           </div>
         </form>
       </DialogContent>

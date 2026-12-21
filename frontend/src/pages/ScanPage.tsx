@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Html5Qrcode } from "html5-qrcode";
-import { Camera, CameraOff, Keyboard } from "lucide-react";
-import { api, type ScanResult } from "@/lib/api";
+import { Camera, CameraOff, LogIn, Search } from "lucide-react";
+import { api, type ScanResult, type Student } from "@/lib/api";
 import { fmtTime, hoursLabel } from "@/lib/time";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -12,10 +12,10 @@ import { cn } from "@/lib/utils";
 type Shown = { ok: true; result: ScanResult } | { ok: false; message: string };
 
 const ACTION_STYLE: Record<ScanResult["action"], { title: string; cls: string }> = {
-  check_in: { title: "เข้าเรียน", cls: "bg-emerald-500" },
-  check_out: { title: "เลิกเรียน", cls: "bg-blue-600" },
-  duplicate: { title: "สแกนซ้ำ", cls: "bg-slate-500" },
-  already_checked_out: { title: "สแกนออกแล้ว", cls: "bg-amber-500" },
+  check_in: { title: "Checked in · เข้าเรียน", cls: "bg-emerald-500" },
+  check_out: { title: "Checked out · เลิกเรียน", cls: "bg-blue-600" },
+  duplicate: { title: "Already scanned · สแกนซ้ำ", cls: "bg-slate-500" },
+  already_checked_out: { title: "Already checked out", cls: "bg-amber-500" },
 };
 
 function beep(ok: boolean) {
@@ -33,23 +33,16 @@ export default function ScanPage() {
   const [shown, setShown] = useState<Shown | null>(null);
   const [cameraOn, setCameraOn] = useState(false);
   const [cameraError, setCameraError] = useState("");
-  const [manual, setManual] = useState("");
   const scannerRef = useRef<Html5Qrcode | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
   const lastRef = useRef<{ token: string; at: number }>({ token: "", at: 0 });
   const busyRef = useRef(false);
   const hideTimer = useRef<number | undefined>(undefined);
 
-  const submit = useCallback(async (token: string) => {
-    token = token.trim();
-    if (!token || busyRef.current) return;
-    const now = Date.now();
-    // the camera fires many times per second for the same code: ignore for 4s client-side
-    if (lastRef.current.token === token && now - lastRef.current.at < 4000) return;
-    lastRef.current = { token, at: now };
+  const send = useCallback(async (body: { qr_token: string } | { student_id: number }) => {
+    if (busyRef.current) return;
     busyRef.current = true;
     try {
-      const result = await api<ScanResult>("/api/scan", { method: "POST", json: { qr_token: token } });
+      const result = await api<ScanResult>("/api/scan", { method: "POST", json: body });
       setShown({ ok: true, result });
       beep(result.action === "check_in" || result.action === "check_out");
     } catch (e) {
@@ -62,6 +55,15 @@ export default function ScanPage() {
     }
   }, []);
 
+  const submit = useCallback((token: string) => {
+    token = token.trim();
+    const now = Date.now();
+    // the camera fires many times per second for the same code: ignore for 4s client-side
+    if (!token || (lastRef.current.token === token && now - lastRef.current.at < 4000)) return;
+    lastRef.current = { token, at: now };
+    void send({ qr_token: token });
+  }, [send]);
+
   const startCamera = useCallback(async () => {
     setCameraError("");
     try {
@@ -70,7 +72,7 @@ export default function ScanPage() {
       await scanner.start({ facingMode: "user" }, { fps: 10, qrbox: { width: 260, height: 260 } }, (text) => submit(text), () => {});
       setCameraOn(true);
     } catch (e) {
-      setCameraError(`เปิดกล้องไม่ได้: ${(e as Error)?.message ?? e} (ต้องเปิดผ่าน https หรือ localhost)`);
+      setCameraError(`Camera error: ${(e as Error)?.message ?? e} (ต้องเปิดผ่าน https หรือ localhost)`);
       setCameraOn(false);
     }
   }, [submit]);
@@ -84,50 +86,27 @@ export default function ScanPage() {
 
   useEffect(() => () => { void stopCamera(); }, [stopCamera]);
 
-  // keep focus on the hidden-ish input so a USB scanner (keyboard wedge) always works
-  useEffect(() => {
-    const t = window.setInterval(() => {
-      const active = document.activeElement;
-      if (!active || active === document.body) inputRef.current?.focus();
-    }, 1000);
-    return () => window.clearInterval(t);
-  }, []);
-
-  function onManual(e: FormEvent) {
-    e.preventDefault();
-    lastRef.current = { token: "", at: 0 };
-    void submit(manual);
-    setManual("");
-  }
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[1fr_1.1fr]">
+    <div className="grid gap-4 xl:grid-cols-[1fr_1.1fr]">
       <div className="space-y-3">
         <div className="relative overflow-hidden rounded-xl border border-border bg-black">
           <div id="qr-reader" className="aspect-[4/3] w-full [&_video]:!h-full [&_video]:!w-full [&_video]:object-cover" />
           {!cameraOn && (
             <div className="absolute inset-0 flex items-center justify-center text-slate-400">
-              กล้องปิดอยู่
+              Camera off
             </div>
           )}
         </div>
         <div className="flex flex-wrap gap-2">
           {cameraOn ? (
-            <Button variant="outline" onClick={stopCamera}><CameraOff className="h-4 w-4" />ปิดกล้อง</Button>
+            <Button variant="outline" onClick={stopCamera}><CameraOff className="h-4 w-4" />Stop camera</Button>
           ) : (
-            <Button onClick={startCamera}><Camera className="h-4 w-4" />เปิดกล้องสแกน</Button>
+            <Button onClick={startCamera}><Camera className="h-4 w-4" />Start camera</Button>
           )}
         </div>
         {cameraError && <p className="text-sm text-destructive">{cameraError}</p>}
-        <form onSubmit={onManual} className="flex gap-2">
-          <div className="relative flex-1">
-            <Keyboard className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
-            <Input ref={inputRef} value={manual} onChange={(e) => setManual(e.target.value)} className="pl-8"
-              placeholder="เครื่องสแกน USB / พิมพ์รหัสในบัตร แล้วกด Enter" aria-label="รหัสบัตร" />
-          </div>
-          <Button type="submit" variant="secondary">ส่ง</Button>
-        </form>
-        <p className="text-xs text-muted-foreground">นักเรียนลืมบัตร? ไปที่หน้า “แดชบอร์ด” แล้วกด “เช็คชื่อแบบแมนนวล”</p>
+        <StudentCheckin onPick={(id) => void send({ student_id: id })} />
       </div>
 
       <ResultPanel shown={shown} />
@@ -138,8 +117,8 @@ export default function ScanPage() {
 function ResultPanel({ shown }: { shown: Shown | null }) {
   if (!shown) {
     return (
-      <div className="flex min-h-[420px] items-center justify-center rounded-xl border-2 border-dashed border-border text-2xl text-muted-foreground">
-        แสดงบัตรนักเรียนที่กล้อง
+      <div className="flex min-h-[420px] items-center justify-center rounded-xl border-2 border-dashed border-border p-6 text-center text-2xl text-muted-foreground">
+        แสดงบัตรนักเรียนที่กล้อง หรือค้นหาด้วยรหัสนักเรียน
       </div>
     );
   }
@@ -155,7 +134,7 @@ function ResultPanel({ shown }: { shown: Shown | null }) {
   const st = ACTION_STYLE[result.action];
   const a = result.attendance;
   return (
-    <div className="overflow-hidden rounded-xl border border-border bg-white shadow">
+    <div className="overflow-hidden rounded-xl border border-border bg-card shadow">
       <div className={cn("px-6 py-4 text-center text-3xl font-bold text-white", st.cls)}>{st.title}</div>
       <div className="flex flex-col items-center gap-4 p-6 sm:flex-row sm:items-start">
         <StudentAvatar url={result.student.photo_url} className="h-56 w-44 shrink-0" />
@@ -176,9 +155,9 @@ function ResultPanel({ shown }: { shown: Shown | null }) {
               : "rounded-md bg-amber-100 px-3 py-1.5 text-sm font-medium text-amber-900"}>⚠ {w}</div>
           ))}
           <div className="grid grid-cols-3 gap-3 pt-2 text-center">
-            <Stat label="เข้า" value={fmtTime(a.check_in_at)} />
-            <Stat label="ออก" value={fmtTime(a.check_out_at)} />
-            <Stat label="ชั่วโมง" value={hoursLabel(a.billable_hours)} />
+            <Stat label="In" value={fmtTime(a.check_in_at)} />
+            <Stat label="Out" value={fmtTime(a.check_out_at)} />
+            <Stat label="Hours" value={hoursLabel(a.billable_hours)} />
           </div>
         </div>
       </div>
@@ -192,5 +171,67 @@ function Stat({ label, value }: { label: string; value: string }) {
       <div className="text-xs text-muted-foreground">{label}</div>
       <div className="text-xl font-semibold">{value}</div>
     </div>
+  );
+}
+
+/** Check in / out without a card: type the student code (e.g. KM-0001) or a name, pick, press the button. */
+function StudentCheckin({ onPick }: { onPick: (studentId: number) => void }) {
+  const [q, setQ] = useState("");
+  const [list, setList] = useState<Student[]>([]);
+  const [picked, setPicked] = useState<Student | null>(null);
+  const [active, setActive] = useState(0);
+  useEffect(() => {
+    if (!q.trim() || picked) { setList([]); return; }
+    const t = window.setTimeout(() => {
+      api<Student[]>(`/api/students?${new URLSearchParams({ q: q.trim(), status: "active" })}`)
+        .then((xs) => { setList(xs.slice(0, 8)); setActive(0); }).catch(() => setList([]));
+    }, 200);
+    return () => window.clearTimeout(t);
+  }, [q, picked]);
+
+  function choose(s: Student) {
+    setPicked(s);
+    setQ(`${s.student_code} · ${s.nickname}`);
+    setList([]);
+  }
+  function go(e: FormEvent) {
+    e.preventDefault();
+    const s = picked ?? (list.length ? list[active] : null);
+    if (!s) return;
+    onPick(s.id);
+    setPicked(null);
+    setQ("");
+  }
+  return (
+    <form onSubmit={go} className="space-y-1.5 rounded-xl border border-border bg-card p-3">
+      <div className="text-sm font-medium">Check in by student ID / name</div>
+      <div className="relative flex gap-2">
+        <div className="relative flex-1">
+          <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+          <Input value={q} onChange={(e) => { setQ(e.target.value); setPicked(null); }} className="pl-8"
+            placeholder="KM-0001 หรือชื่อเล่น" aria-label="Student ID or name" autoComplete="off"
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown") { e.preventDefault(); setActive((a) => Math.min(a + 1, list.length - 1)); }
+              if (e.key === "ArrowUp") { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)); }
+            }} />
+          {list.length > 0 && (
+            <ul className="absolute left-0 top-10 z-20 min-w-80 overflow-hidden whitespace-nowrap rounded-md border border-border bg-card shadow-lg" role="listbox">
+              {list.map((s, i) => (
+                <li key={s.id} role="option" aria-selected={i === active}>
+                  <button type="button" onMouseDown={(e) => { e.preventDefault(); choose(s); }}
+                    className={cn("flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-muted", i === active && "bg-muted")}>
+                    <span className="font-mono text-xs text-muted-foreground">{s.student_code}</span>
+                    <span className="font-semibold">{s.nickname}</span>
+                    <span className="text-muted-foreground">{s.first_name} {s.last_name}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <Button type="submit" disabled={!picked && !list.length}><LogIn className="h-4 w-4" />Check in / out</Button>
+      </div>
+      <p className="text-xs text-muted-foreground">กดครั้งแรก = เข้าเรียน, กดอีกครั้งตอนเลิก = เลิกเรียน (เหมือนสแกนบัตร)</p>
+    </form>
   );
 }

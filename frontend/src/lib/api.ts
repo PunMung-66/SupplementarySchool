@@ -142,6 +142,16 @@ export interface MoneySummary {
   earned: number; teacher_pay: number; profit: number; outstanding: number;
 }
 export const REVENUE_KIND: Record<RevenueLine["kind"], string> = { payment: "รับชำระค่าคอร์ส", fee: "ค่าเรียนรายครั้ง", refund: "คืนเงิน" };
+export interface CourseRevenueRow {
+  course: string; students: number; checkins: number; sessions: number; hours: number; earned: number; teacher_pay: number; net: number;
+}
+export interface CourseRevenue { start: string; end: string; rows: CourseRevenueRow[]; total: CourseRevenueRow }
+export interface CheckinRow {
+  attendance_id: number; date: string; student_id: number; student_code: string; nickname: string; course_name: string;
+  kind: "package" | "visit"; teacher_name: string | null; hours: number | null; units: number; unit: QuotaUnit | null;
+  amount: number; pay_state: PayStatus;
+}
+export interface CheckinReport { start: string; end: string; rows: CheckinRow[]; total: number; unpaid_total: number }
 export const ROLE_LABEL: Record<Role, string> = { admin: "เจ้าของ / ผู้ดูแล", staff: "เจ้าหน้าที่", teacher: "ครู" };
 
 export function baht(n: number): string {

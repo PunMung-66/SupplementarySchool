@@ -18,7 +18,7 @@ def mark_session(session_id: int, data: SessionMarkIn, user: StaffDep, svc: Atte
 
 @router.post("/scan", response_model=ScanOut)
 def scan(data: ScanIn, user: StaffDep, svc: AttendanceServiceDep, students: StudentServiceDep, now: NowDep):
-    action, message, student, rec = svc.scan(data.qr_token, user.id, now)
+    action, message, student, rec = svc.scan(data.qr_token, user.id, now, data.student_id, data.student_code)
     quota, warnings = svc.quota_info(rec, now)
     return ScanOut(action=action, message=message, student=students.to_out(student),
                    attendance=svc.to_out(rec, now, student), quota=quota, warnings=warnings)
@@ -42,6 +42,12 @@ def forgotten(_: StaffDep, svc: AttendanceServiceDep, now: NowDep):
 @router.patch("/attendance/{attendance_id}", response_model=AttendanceOut)
 def edit(attendance_id: int, data: AttendanceEditIn, user: StaffDep, svc: AttendanceServiceDep, now: NowDep):
     return svc.to_out(svc.edit(attendance_id, data, user.id, now), now, edited=True)
+
+
+@router.delete("/attendance/{attendance_id}", status_code=204)
+def delete(attendance_id: int, user: StaffDep, svc: AttendanceServiceDep, now: NowDep):
+    """Delete a check-in record (admin + staff). Quota it used is returned."""
+    svc.delete(attendance_id, user.id, now)
 
 
 @router.get("/attendance/{attendance_id}/edits", response_model=list[AttendanceEditOut])

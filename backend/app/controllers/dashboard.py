@@ -18,8 +18,9 @@ def month_summary(year: Year, month: Month, _: StaffDep, svc: DashboardServiceDe
 
 
 @router.get("/day", response_model=DayDetailOut)
-def day_detail(day: date, _: StaffDep, svc: DashboardServiceDep, now: NowDep):
-    return svc.day(day, now)
+def day_detail(day: date, _: StaffDep, svc: DashboardServiceDep, now: NowDep, q: str | None = None):
+    """Counts for the day, and its records (filtered by `q`: name, code, course, note)."""
+    return svc.day(day, now, q)
 
 
 @router.get("/today", response_model=DayDetailOut)

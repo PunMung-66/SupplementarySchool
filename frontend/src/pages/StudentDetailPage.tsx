@@ -50,7 +50,7 @@ export default function StudentDetailPage() {
 
   return (
     <div className="space-y-4">
-      <Button asChild variant="ghost" size="sm"><Link to="/students"><ArrowLeft className="h-4 w-4" />รายชื่อนักเรียน</Link></Button>
+      <Button asChild variant="ghost" size="sm"><Link to="/students"><ArrowLeft className="h-4 w-4" />Students</Link></Button>
       <Card>
         <CardContent className="flex flex-wrap items-center gap-5 p-5">
           <StudentAvatar url={student.photo_url} className="h-28 w-22" />
@@ -67,13 +67,13 @@ export default function StudentDetailPage() {
 
       <Card>
         <CardHeader className="flex-row items-center justify-between">
-          <CardTitle>แพ็กเกจ / โควตา</CardTitle>
-          <Button onClick={() => setSelling(true)}><Plus className="h-4 w-4" />ขายแพ็กเกจ</Button>
+          <CardTitle>Packages</CardTitle>
+          <Button onClick={() => setSelling(true)}><Plus className="h-4 w-4" />Sell package</Button>
         </CardHeader>
         <CardContent className="p-0">
           <Table>
             <THead>
-              <tr><Th>คอร์ส</Th><Th>ซื้อเมื่อ</Th><Th>ใช้ได้ถึง</Th><Th>ใช้ไป / ทั้งหมด</Th><Th>คงเหลือ</Th><Th>การชำระเงิน</Th><Th></Th></tr>
+              <tr><Th>Course</Th><Th>Bought</Th><Th>Valid until</Th><Th>Used / Total</Th><Th>Remaining</Th><Th>Payment</Th><Th></Th></tr>
             </THead>
             <TBody>
               {packages.map((p) => (
@@ -89,9 +89,9 @@ export default function StudentDetailPage() {
                   <Td><PackageBadge status={p.status} remaining={p.remaining} unit={p.quota_unit} /></Td>
                   <Td><PaymentCell pkg={p} onClick={() => setPayOf(p)} /></Td>
                   <Td className="whitespace-nowrap text-right">
-                    <Button size="sm" variant="ghost" onClick={() => setPayOf(p)}><Wallet className="h-4 w-4" />ชำระเงิน</Button>
-                    <Button size="sm" variant="ghost" onClick={() => setLedgerOf(p)}><History className="h-4 w-4" />ประวัติ</Button>
-                    <Button size="sm" variant="ghost" onClick={() => setAdjusting(p)}><SlidersHorizontal className="h-4 w-4" />ปรับยอด</Button>
+                    <Button size="sm" variant="ghost" onClick={() => setPayOf(p)}><Wallet className="h-4 w-4" />Payments</Button>
+                    <Button size="sm" variant="ghost" onClick={() => setLedgerOf(p)}><History className="h-4 w-4" />History</Button>
+                    <Button size="sm" variant="ghost" onClick={() => setAdjusting(p)}><SlidersHorizontal className="h-4 w-4" />Adjust</Button>
                   </Td>
                 </tr>
               ))}
@@ -109,7 +109,7 @@ export default function StudentDetailPage() {
           </CardHeader>
           <CardContent className="p-0">
             <Table>
-              <THead><tr><Th>วันที่</Th><Th>สถานะ</Th><Th>เข้า</Th><Th>ออก</Th><Th>ชม.</Th><Th>แพ็กเกจ</Th><Th>ค่าเรียน</Th></tr></THead>
+              <THead><tr><Th>Date</Th><Th>Status</Th><Th>In</Th><Th>Out</Th><Th>Hours</Th><Th>Package</Th><Th>Fee</Th></tr></THead>
               <TBody>
                 {month.records.map((r) => (
                   <tr key={r.id}>
@@ -179,39 +179,39 @@ function SellDialog({ studentId, onClose, onSaved }: { studentId: number; onClos
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>ขายแพ็กเกจ</DialogTitle>
+          <DialogTitle>Sell package</DialogTitle>
           <DialogDescription>ระบบจะเพิ่มโควตาให้ทันที และตัดโควตาอัตโนมัติเมื่อนักเรียนมาเรียน</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-3">
           <Field label="คอร์ส *">
             <Select value={courseId} onChange={(e) => choose(e.target.value)} required>
-              <option value="">— เลือกคอร์ส —</option>
+              <option value="">— Select course —</option>
               {courses.map((c) => <option key={c.id} value={c.id}>{c.name} · {c.quota_amount} {UNIT_LABEL[c.quota_unit]} · {c.price.toLocaleString("th-TH")} ฿</option>)}
             </Select>
           </Field>
           {course && (
             <>
               <div className="grid grid-cols-2 gap-3">
-                <Field label="ราคาคอร์ส (บาท)"><Input type="number" min="0" value={price} onChange={(e) => { setPrice(e.target.value); setPaidNow(e.target.value); }} required /></Field>
+                <Field label="Course price (฿)"><Input type="number" min="0" value={price} onChange={(e) => { setPrice(e.target.value); setPaidNow(e.target.value); }} required /></Field>
                 <Field label={`โควตา (${UNIT_LABEL[course.quota_unit]})`}><Input type="number" min="0.5" step="0.5" value={quota} onChange={(e) => setQuota(e.target.value)} required /></Field>
               </div>
               <div className="grid grid-cols-2 gap-3">
-                <Field label="จ่ายวันนี้ (บาท)"><Input type="number" min="0" max={price || undefined} step="0.01" value={paidNow} onChange={(e) => setPaidNow(e.target.value)} /></Field>
-                <Field label="ช่องทาง">
+                <Field label="Paid today (฿)"><Input type="number" min="0" max={price || undefined} step="0.01" value={paidNow} onChange={(e) => setPaidNow(e.target.value)} /></Field>
+                <Field label="Method">
                   <Select value={method} onChange={(e) => setMethod(e.target.value as PayMethod | "")}>
                     {Object.entries(PAY_METHOD).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-                    <option value="">ไม่ระบุ</option>
+                    <option value="">Not set</option>
                   </Select>
                 </Field>
               </div>
               {Number(paidNow || 0) < Number(price || 0) && (
-                <p className="text-xs text-amber-700">ผ่อนชำระ: ค้างอีก {baht(Number(price) - Number(paidNow || 0))} บาท — บันทึกงวดถัดไปได้ที่ปุ่ม “ชำระเงิน”</p>
+                <p className="text-xs text-amber-700">ผ่อนชำระ: ค้างอีก {baht(Number(price) - Number(paidNow || 0))} บาท — บันทึกงวดถัดไปได้ที่ปุ่ม “Payments”</p>
               )}
               <p className="text-xs text-muted-foreground">{course.valid_days ? `ใช้ได้ ${course.valid_days} วันนับจากวันนี้` : "ไม่มีวันหมดอายุ"}</p>
             </>
           )}
-          <Field label="หมายเหตุ"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="เช่น โปรโมชัน" /></Field>
-          <Field label="เรียนคลาสประจำ (ไม่บังคับ)">
+          <Field label="Note"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="เช่น โปรโมชัน" /></Field>
+          <Field label="Regular class (optional)">
             <Select value={classId} onChange={(e) => setClassId(e.target.value)}>
               <option value="">- ไม่ระบุ -</option>
               {classes.filter((c) => c.course_id === Number(courseId)).map((c) => (
@@ -221,8 +221,8 @@ function SellDialog({ studentId, onClose, onSaved }: { studentId: number; onClos
           </Field>
           {error && <p className="text-sm text-destructive">{error}</p>}
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={onClose}>ยกเลิก</Button>
-            <Button type="submit" disabled={!course}>ยืนยันการขาย</Button>
+            <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+            <Button type="submit" disabled={!course}>Confirm sale</Button>
           </div>
         </form>
       </DialogContent>
@@ -239,7 +239,6 @@ function AdjustDialog({ pkg, onClose, onSaved }: { pkg: Enrollment; onClose: () 
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!note.trim()) { setError("ต้องระบุเหตุผล"); return; }
     setError("");
     try {
       await api(`/api/enrollments/${pkg.id}/adjust`, { method: "POST", json: {
@@ -255,27 +254,27 @@ function AdjustDialog({ pkg, onClose, onSaved }: { pkg: Enrollment; onClose: () 
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>ปรับโควตา · {pkg.course_name}</DialogTitle>
+          <DialogTitle>Adjust quota · {pkg.course_name}</DialogTitle>
           <DialogDescription>คงเหลือตอนนี้ {fmtQuota(pkg.remaining, pkg.quota_unit)} · ใส่ค่าบวกเพื่อเพิ่ม ค่าลบเพื่อลด</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
             <Field label={`จำนวน (${UNIT_LABEL[pkg.quota_unit]}) *`}><Input type="number" step="0.5" value={delta} onChange={(e) => setDelta(e.target.value)} required={kind !== "refund"} placeholder={kind === "refund" ? "เช่น -2 (0 = ไม่ลดโควตา)" : "เช่น 2 หรือ -1"} /></Field>
-            <Field label="ประเภท">
+            <Field label="Type">
               <Select value={kind} onChange={(e) => setKind(e.target.value as "adjust" | "refund")}>
-                <option value="adjust">ปรับยอด</option>
-                <option value="refund">คืนเงิน</option>
+                <option value="adjust">Adjust</option>
+                <option value="refund">Refund</option>
               </Select>
             </Field>
           </div>
           {kind === "refund" && (
-            <Field label="จำนวนเงินที่คืน (บาท)"><Input type="number" min="0" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="หักออกจากรายได้ในรายงาน" /></Field>
+            <Field label="Refund amount (฿)"><Input type="number" min="0" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="หักออกจากรายได้ในรายงาน" /></Field>
           )}
-          <Field label="เหตุผล *"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="เช่น แถมให้ 1 ครั้ง" /></Field>
+          <Field label="Reason"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="เช่น แถมให้ 1 ครั้ง" /></Field>
           {error && <p className="text-sm text-destructive">{error}</p>}
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={onClose}>ยกเลิก</Button>
-            <Button type="submit">บันทึก</Button>
+            <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+            <Button type="submit">Save</Button>
           </div>
         </form>
       </DialogContent>
@@ -290,11 +289,11 @@ function LedgerDialog({ pkg, onClose }: { pkg: Enrollment; onClose: () => void }
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-w-2xl">
         <DialogHeader>
-          <DialogTitle>ประวัติโควตา · {pkg.course_name}</DialogTitle>
+          <DialogTitle>Quota history · {pkg.course_name}</DialogTitle>
           <DialogDescription>ทุกการเคลื่อนไหวถูกบันทึกถาวร การแก้ไขจะเป็นรายการปรับยอดใหม่ ไม่ลบของเดิม</DialogDescription>
         </DialogHeader>
         <Table>
-          <THead><tr><Th>เมื่อ</Th><Th>ประเภท</Th><Th>วันเรียน</Th><Th className="text-right">จำนวน</Th><Th className="text-right">คงเหลือ</Th><Th>หมายเหตุ</Th><Th>โดย</Th></tr></THead>
+          <THead><tr><Th>When</Th><Th>Type</Th><Th>Class date</Th><Th className="text-right">Amount</Th><Th className="text-right">Remaining</Th><Th>Note</Th><Th>By</Th></tr></THead>
           <TBody>
             {rows.map((r) => (
               <tr key={r.id}>
@@ -391,8 +390,8 @@ function PaymentsDialog({ pkg, onClose, onChanged }: { pkg: Enrollment; onClose:
     }
   }
   async function voidPayment(id: number) {
-    const reason = window.prompt("เหตุผลที่ยกเลิกรายการนี้");
-    if (!reason?.trim()) return;
+    const reason = window.prompt("Void this payment? Reason (optional) · เหตุผล (ไม่บังคับ)", "");
+    if (reason === null) return;
     try {
       await api(`/api/payments/${id}/void`, { method: "POST", json: { reason } });
       await load();
@@ -408,7 +407,7 @@ function PaymentsDialog({ pkg, onClose, onChanged }: { pkg: Enrollment; onClose:
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-w-3xl">
         <DialogHeader>
-          <DialogTitle>การชำระเงิน · {pkg.course_name}</DialogTitle>
+          <DialogTitle>Payments · {pkg.course_name}</DialogTitle>
           <DialogDescription>
             ราคา {baht(pkg.price)} ฿ ÷ {pkg.quota_total} {unit} = {e ? baht(e.unit_price) : "-"} ฿ ต่อ{unit} · จ่ายเงินแล้วจะนับครอบคลุมครั้งที่เรียนเก่าสุดก่อน ส่วนที่เหลือทบไปครั้งถัดไป
           </DialogDescription>
@@ -416,23 +415,23 @@ function PaymentsDialog({ pkg, onClose, onChanged }: { pkg: Enrollment; onClose:
         {e && cov && (
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
-              <Mini label="สถานะ"><Badge variant={PAY_STATUS[e.pay_status].variant}>{PAY_STATUS[e.pay_status].label}</Badge></Mini>
-              <Mini label="จ่ายแล้ว">{baht(e.paid_total)} ฿</Mini>
-              <Mini label="ค้างชำระ"><span className={e.outstanding > 0 ? "text-red-600" : ""}>{baht(e.outstanding)} ฿</span></Mini>
-              <Mini label="จ่ายล่วงหน้าเหลือ">{fmtQuota(cov.prepaid_units, pkg.quota_unit)}</Mini>
+              <Mini label="Status"><Badge variant={PAY_STATUS[e.pay_status].variant}>{PAY_STATUS[e.pay_status].label}</Badge></Mini>
+              <Mini label="Paid">{baht(e.paid_total)} ฿</Mini>
+              <Mini label="Outstanding"><span className={e.outstanding > 0 ? "text-red-600" : ""}>{baht(e.outstanding)} ฿</span></Mini>
+              <Mini label="Prepaid left">{fmtQuota(cov.prepaid_units, pkg.quota_unit)}</Mini>
             </div>
 
             {e.outstanding > 0 && (
               <form onSubmit={pay} className="grid items-end gap-2 rounded-lg border p-3 sm:grid-cols-[1fr_1fr_2fr_auto]">
-                <Field label="รับเงิน (บาท)"><Input type="number" min="0.01" step="0.01" max={e.outstanding} value={amount} onChange={(ev) => setAmount(ev.target.value)} required /></Field>
-                <Field label="ช่องทาง">
+                <Field label="Amount received (฿)"><Input type="number" min="0.01" step="0.01" max={e.outstanding} value={amount} onChange={(ev) => setAmount(ev.target.value)} required /></Field>
+                <Field label="Method">
                   <Select value={method} onChange={(ev) => setMethod(ev.target.value as PayMethod | "")}>
                     {Object.entries(PAY_METHOD).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-                    <option value="">ไม่ระบุ</option>
+                    <option value="">Not set</option>
                   </Select>
                 </Field>
-                <Field label="หมายเหตุ"><Input value={note} onChange={(ev) => setNote(ev.target.value)} placeholder="เช่น งวดที่ 2" /></Field>
-                <Button type="submit">บันทึกรับเงิน</Button>
+                <Field label="Note"><Input value={note} onChange={(ev) => setNote(ev.target.value)} placeholder="เช่น งวดที่ 2" /></Field>
+                <Button type="submit">Record payment</Button>
               </form>
             )}
             {error && <p className="text-sm text-destructive">{error}</p>}
@@ -440,7 +439,7 @@ function PaymentsDialog({ pkg, onClose, onChanged }: { pkg: Enrollment; onClose:
             <div>
               <div className="mb-1 font-semibold">ประวัติการชำระ</div>
               <Table>
-                <THead><tr><Th>วันที่</Th><Th className="text-right">จำนวน</Th><Th>ช่องทาง</Th><Th>หมายเหตุ</Th><Th>รับโดย</Th><Th></Th></tr></THead>
+                <THead><tr><Th>Date</Th><Th className="text-right">Amount</Th><Th>Method</Th><Th>Note</Th><Th>Received by</Th><Th></Th></tr></THead>
                 <TBody>
                   {cov.payments.map((p) => (
                     <tr key={p.id} className={p.voided_at ? "text-muted-foreground line-through" : ""}>
@@ -450,7 +449,7 @@ function PaymentsDialog({ pkg, onClose, onChanged }: { pkg: Enrollment; onClose:
                       <Td className="text-xs">{p.note}{p.voided_at && <span className="ml-1 no-underline">(ยกเลิก: {p.void_reason} · {p.voided_by_name})</span>}</Td>
                       <Td className="text-xs">{p.received_by_name}</Td>
                       <Td className="text-right">
-                        {!p.voided_at && user?.role === "admin" && <Button size="sm" variant="ghost" onClick={() => void voidPayment(p.id)}>ยกเลิก</Button>}
+                        {!p.voided_at && user?.role === "admin" && <Button size="sm" variant="ghost" onClick={() => void voidPayment(p.id)}>Cancel</Button>}
                       </Td>
                     </tr>
                   ))}
@@ -462,7 +461,7 @@ function PaymentsDialog({ pkg, onClose, onChanged }: { pkg: Enrollment; onClose:
             <div>
               <div className="mb-1 font-semibold">ครั้งที่เรียนแล้ว · จ่ายครอบคลุมถึงครั้งไหน</div>
               <Table>
-                <THead><tr><Th>#</Th><Th>วันเรียน</Th><Th className="text-right">ใช้ ({unit})</Th><Th className="text-right">มูลค่า</Th><Th>สถานะเงิน</Th></tr></THead>
+                <THead><tr><Th>#</Th><Th>Class date</Th><Th className="text-right">ใช้ ({unit})</Th><Th className="text-right">Value</Th><Th>Payment</Th></tr></THead>
                 <TBody>
                   {cov.usage.map((u, i) => (
                     <tr key={u.attendance_id} className={u.state === "unpaid" ? "bg-red-50" : u.state === "partial" ? "bg-amber-50" : ""}>

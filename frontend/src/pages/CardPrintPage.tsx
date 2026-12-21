@@ -34,9 +34,9 @@ export default function CardPrintPage() {
   return (
     <div>
       <style>{`@page { size: A4; margin: 8mm; }`}</style>
-      <div className="no-print flex flex-wrap items-center gap-2 border-b border-border bg-white p-3">
+      <div className="no-print flex flex-wrap items-center gap-2 border-b border-border bg-card p-3">
         <Button asChild variant="outline"><Link to="/students">← กลับ</Link></Button>
-        <Button onClick={() => window.print()}>พิมพ์ / บันทึกเป็น PDF</Button>
+        <Button onClick={() => window.print()}>Print / Save as PDF</Button>
         <a className="text-sm text-primary underline" href={`/api/cards/pdf?student_ids=${ids.join(",")}`} target="_blank" rel="noreferrer">
           PDF จากเซิร์ฟเวอร์ (สำรอง)
         </a>

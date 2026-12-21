@@ -1,8 +1,8 @@
 from datetime import date
 
-from sqlmodel import col, select
+from sqlmodel import col, select, update, delete
 
-from ..models import Attendance, AttendanceEdit, AttendanceStatus, StaffUser
+from ..models import Attendance, AttendanceEdit, AttendanceStatus, QuotaLedger, StaffUser
 from .base import BaseRepository
 
 
@@ -68,6 +68,15 @@ class AttendanceRepository(BaseRepository[Attendance]):
         ).all())
 
     # ---- edit history ----
+    def delete_record(self, rec: Attendance) -> None:
+        """Delete one attendance row and unlink everything that points at it, then commit."""
+        s = self.session
+        s.exec(update(QuotaLedger).where(QuotaLedger.attendance_id == rec.id).values(attendance_id=None))
+        s.exec(update(Attendance).where(Attendance.makeup_for_id == rec.id).values(makeup_for_id=None))
+        s.exec(delete(AttendanceEdit).where(AttendanceEdit.attendance_id == rec.id))
+        s.delete(rec)
+        s.commit()
+
     def add_edit(self, edit: AttendanceEdit) -> None:
         self.session.add(edit)
 

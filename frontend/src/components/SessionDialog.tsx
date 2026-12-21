@@ -47,28 +47,28 @@ export function SessionDialog({ session, teachers, rooms, onClose, onSaved }: {
               {teachers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </Select>
           </Field>
-          <Field label="ห้อง">
+          <Field label="Room">
             <Select value={f.room_id} onChange={(e) => setF({ ...f, room_id: e.target.value })}>
               <option value="">-</option>
               {rooms.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
             </Select>
           </Field>
-          <Field label="วันที่"><Input type="date" value={f.session_date} onChange={(e) => setF({ ...f, session_date: e.target.value })} /></Field>
+          <Field label="Date"><Input type="date" value={f.session_date} onChange={(e) => setF({ ...f, session_date: e.target.value })} /></Field>
           <div className="grid grid-cols-2 gap-2">
-            <Field label="เริ่ม"><Input type="time" value={f.start_time} onChange={(e) => setF({ ...f, start_time: e.target.value })} /></Field>
-            <Field label="เลิก"><Input type="time" value={f.end_time} onChange={(e) => setF({ ...f, end_time: e.target.value })} /></Field>
+            <Field label="Start"><Input type="time" value={f.start_time} onChange={(e) => setF({ ...f, start_time: e.target.value })} /></Field>
+            <Field label="End"><Input type="time" value={f.end_time} onChange={(e) => setF({ ...f, end_time: e.target.value })} /></Field>
           </div>
-          <Field label="หมายเหตุ" className="sm:col-span-2"><Input value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="เช่น ครูหมวยลา โอมสอนแทน" /></Field>
+          <Field label="Note" className="sm:col-span-2"><Input value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="เช่น ครูหมวยลา โอมสอนแทน" /></Field>
           {error && <p className="text-sm text-destructive sm:col-span-2">{error}</p>}
           <div className="flex flex-wrap justify-between gap-2 sm:col-span-2">
             {cancelled ? (
-              <Button type="button" variant="outline" onClick={() => save({ status: "normal" })}>คืนสถานะคาบนี้</Button>
+              <Button type="button" variant="outline" onClick={() => save({ status: "normal" })}>Restore this session</Button>
             ) : (
-              <Button type="button" variant="destructive" onClick={() => window.confirm("ยกเลิกคาบนี้?") && save({ status: "cancelled" })}>ยกเลิกคาบนี้</Button>
+              <Button type="button" variant="destructive" onClick={() => window.confirm("ยกเลิกคาบนี้?") && save({ status: "cancelled" })}>Cancel this session</Button>
             )}
             <div className="flex gap-2">
-              <Button type="button" variant="outline" onClick={onClose}>ปิด</Button>
-              <Button type="submit">บันทึก</Button>
+              <Button type="button" variant="outline" onClick={onClose}>Close</Button>
+              <Button type="submit">Save</Button>
             </div>
           </div>
         </form>
@@ -114,8 +114,8 @@ export function RosterList({ roster, onChanged }: { roster: SessionRoster; onCha
               <Badge variant={st.variant}>{st.label}</Badge>
               {canMark && (s.status === "not_yet" || s.status === "missing") && (
                 <span className="print-hide flex gap-1">
-                  <Button size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={busy === s.student_id} onClick={() => void mark(s.student_id, "absent")}>ขาด</Button>
-                  <Button size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={busy === s.student_id} onClick={() => void mark(s.student_id, "leave")}>ลา</Button>
+                  <Button size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={busy === s.student_id} onClick={() => void mark(s.student_id, "absent")}>Absent</Button>
+                  <Button size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={busy === s.student_id} onClick={() => void mark(s.student_id, "leave")}>Leave</Button>
                 </span>
               )}
             </span>

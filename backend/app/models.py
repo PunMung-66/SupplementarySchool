@@ -292,3 +292,13 @@ class Payment(SQLModel, table=True):
     voided_at: datetime | None = Field(default=None)
     voided_by: int | None = Field(default=None, foreign_key="staff_users.id")
     void_reason: str | None = Field(default=None)
+
+
+class AppSetting(SQLModel, table=True):
+    """Small key/value settings changed from the UI (e.g. theme colour)."""
+
+    __tablename__ = "app_settings"
+
+    key: str = Field(primary_key=True, max_length=64)
+    value: str
+    updated_at: datetime = Field(default_factory=utcnow)

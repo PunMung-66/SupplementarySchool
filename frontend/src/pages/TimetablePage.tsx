@@ -59,20 +59,20 @@ export default function TimetablePage() {
     <div className="space-y-4">
       <style>{"@page { size: A4 landscape; margin: 10mm; }"}</style>
       <div className="no-print flex flex-wrap items-center gap-2">
-        <h1 className="mr-auto text-2xl font-bold">{isTeacher ? "ตารางสอนของฉัน" : "ตารางสอนครู"}</h1>
+        <h1 className="mr-auto text-2xl font-bold">{isTeacher ? "My timetable" : "Teacher timetable"}</h1>
         {!isTeacher && (
           <Select value={teacherId} onChange={(e) => setTeacherId(e.target.value)} className="w-40">
             {teachers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
           </Select>
         )}
         <Select value={mode} onChange={(e) => setMode(e.target.value as "week" | "month")} className="w-32">
-          <option value="week">รายสัปดาห์</option>
-          <option value="month">รายเดือน</option>
+          <option value="week">Weekly</option>
+          <option value="month">Monthly</option>
         </Select>
-        <Button size="icon" variant="outline" onClick={() => shift(-1)} title="ก่อนหน้า"><ChevronLeft className="h-4 w-4" /></Button>
-        <Button size="sm" variant="ghost" onClick={() => setAnchor(todayBkk())}>วันนี้</Button>
-        <Button size="icon" variant="outline" onClick={() => shift(1)} title="ถัดไป"><ChevronRight className="h-4 w-4" /></Button>
-        <Button variant="outline" onClick={() => window.print()}><Printer className="h-4 w-4" />พิมพ์ / PDF</Button>
+        <Button size="icon" variant="outline" onClick={() => shift(-1)} title="Previous"><ChevronLeft className="h-4 w-4" /></Button>
+        <Button size="sm" variant="ghost" onClick={() => setAnchor(todayBkk())}>Today</Button>
+        <Button size="icon" variant="outline" onClick={() => shift(1)} title="Next"><ChevronRight className="h-4 w-4" /></Button>
+        <Button variant="outline" onClick={() => window.print()}><Printer className="h-4 w-4" />Print / PDF</Button>
       </div>
       {error && <p className="text-sm text-destructive">{error}</p>}
 
@@ -103,7 +103,7 @@ function Item({ s }: { s: ClassSession }) {
       <div className={`font-semibold ${cancelled ? "line-through" : ""}`}>{s.start_time}–{s.end_time}</div>
       <div className={cancelled ? "line-through" : ""}>{s.label}</div>
       {s.room_name && <div className="text-muted-foreground">{s.room_name}</div>}
-      {cancelled && <div className="font-semibold">ยกเลิก</div>}
+      {cancelled && <div className="font-semibold">Cancel</div>}
     </div>
   );
 }

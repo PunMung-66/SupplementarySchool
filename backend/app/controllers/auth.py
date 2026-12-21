@@ -5,6 +5,8 @@ from ..deps import AdminDep, AuthServiceDep, TimetableUserDep
 from ..schemas import LoginIn, LoginOut, UserCreate, UserOut, UserUpdate
 from ..security import COOKIE_NAME, create_token
 
+from ..services.search import search
+
 router = APIRouter(prefix="/api", tags=["auth"])
 
 
@@ -29,8 +31,8 @@ def me(user: TimetableUserDep):
 
 
 @router.get("/users", response_model=list[UserOut])
-def list_users(_: AdminDep, svc: AuthServiceDep):
-    return svc.list_users()
+def list_users(_: AdminDep, svc: AuthServiceDep, q: str | None = None):
+    return search(svc.list_users(), q, "username", "display_name", "role")
 
 
 @router.post("/users", response_model=UserOut, status_code=201)

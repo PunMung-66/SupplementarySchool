@@ -1,3 +1,4 @@
+from sqlalchemy import func
 from sqlmodel import col, or_, select
 
 from ..models import Student
@@ -25,6 +26,9 @@ class StudentRepository(BaseRepository[Student]):
         if status:
             stmt = stmt.where(Student.status == status)
         return list(self.session.exec(stmt.order_by(Student.student_code).limit(limit)).all())
+
+    def by_code(self, code: str) -> Student | None:
+        return self.session.exec(select(Student).where(func.upper(Student.student_code) == code.upper())).first()
 
     def by_ids(self, ids: set[int]) -> dict[int, Student]:
         if not ids:

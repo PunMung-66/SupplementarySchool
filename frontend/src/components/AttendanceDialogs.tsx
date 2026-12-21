@@ -1,15 +1,16 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api, FIELD_LABEL, fmtQuota, STATUS_LABEL, type AttStatus, type Attendance, type AttendanceEdit, type Enrollment, type Student, type Teacher } from "@/lib/api";
+import { api, fmtQuota, STATUS_LABEL, type AttStatus, type Attendance, type Enrollment, type Student, type Teacher } from "@/lib/api";
 import { fmtThaiDate, toLocalInput } from "@/lib/time";
+import { Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Field, Input, Select, Textarea } from "@/components/ui/input";
+import { Field, Input, Select } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
-/** Build the PATCH body: only fields that changed, plus the required reason. Exported for tests. */
+/** Build the PATCH body: only fields that changed (reason is optional). Exported for tests. */
 export function buildEditPayload(
   rec: Pick<Attendance, "status" | "check_in_at" | "check_out_at" | "billable_hours" | "note"> & Partial<Pick<Attendance, "enrollment_id" | "fee" | "teacher_id">>,
   form: { status: AttStatus; check_in: string; check_out: string; hours: string; note: string; enrollment?: string; fee?: string; teacher?: string },
-  reason: string,
+  reason = "",
 ): Record<string, unknown> {
   const body: Record<string, unknown> = { reason };
   if (form.status !== rec.status) body.status = form.status;
@@ -26,13 +27,6 @@ export function buildEditPayload(
   return body;
 }
 
-function fmtValue(field: string, v: string | null): string {
-  if (v == null || v === "") return "-";
-  if (field === "status") return STATUS_LABEL[v as AttStatus] ?? v;
-  if (field.endsWith("_at")) return new Date(v).toLocaleString("th-TH", { timeZone: "Asia/Bangkok", dateStyle: "short", timeStyle: "short" });
-  return v;
-}
-
 export function EditAttendanceDialog({ record, onClose, onSaved }: { record: Attendance; onClose: () => void; onSaved: () => void }) {
   const [form, setForm] = useState({
     status: record.status,
@@ -46,13 +40,10 @@ export function EditAttendanceDialog({ record, onClose, onSaved }: { record: Att
   });
   const [packages, setPackages] = useState<Enrollment[]>([]);
   const teachers = useTeachers();
-  const [reason, setReason] = useState("");
-  const [history, setHistory] = useState<AttendanceEdit[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    api<AttendanceEdit[]>(`/api/attendance/${record.id}/edits`).then(setHistory).catch(() => {});
     api<Enrollment[]>(`/api/students/${record.student_id}/enrollments`).then(setPackages).catch(() => {});
   }, [record.id, record.student_id]);
 
@@ -60,11 +51,10 @@ export function EditAttendanceDialog({ record, onClose, onSaved }: { record: Att
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!reason.trim()) { setError("ต้องระบุเหตุผลในการแก้ไข"); return; }
     setBusy(true);
     setError("");
     try {
-      await api(`/api/attendance/${record.id}`, { method: "PATCH", json: buildEditPayload(record, form, reason.trim()) });
+      await api(`/api/attendance/${record.id}`, { method: "PATCH", json: buildEditPayload(record, form) });
       onSaved();
     } catch (err) {
       setError((err as Error).message);
@@ -73,41 +63,53 @@ export function EditAttendanceDialog({ record, onClose, onSaved }: { record: Att
     }
   }
 
+  async function remove() {
+    if (!(await confirmDelete(record))) return;
+    setBusy(true);
+    try {
+      await deleteAttendance(record.id);
+      onSaved();
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  }
+
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-w-xl">
         <DialogHeader>
-          <DialogTitle>แก้ไขการเช็คชื่อ · {record.student_nickname}</DialogTitle>
-          <DialogDescription>{fmtThaiDate(record.attend_date)} · ทุกการแก้ไขจะถูกบันทึกประวัติพร้อมเหตุผล</DialogDescription>
+          <DialogTitle>Edit check-in · {record.student_nickname}</DialogTitle>
+          <DialogDescription>{fmtThaiDate(record.attend_date)}</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="grid gap-3 sm:grid-cols-2">
-          <Field label="สถานะ">
+          <Field label="Status">
             <Select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as AttStatus })}>
               {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </Select>
           </Field>
-          <Field label="ชั่วโมงที่คิด (ว่าง = คำนวณจากเวลา)">
+          <Field label="Billable hours (blank = from times)">
             <Input type="number" step="0.5" min="0" max="24" value={form.hours} onChange={(e) => setForm({ ...form, hours: e.target.value })} />
           </Field>
           {form.status === "present" && (
             <>
-              <Field label="เวลาเข้า">
+              <Field label="Check-in time">
                 <Input type="datetime-local" value={form.check_in} onFocus={() => !form.check_in && setForm({ ...form, check_in: defaultTime("16:00") })}
                   onChange={(e) => setForm({ ...form, check_in: e.target.value })} />
               </Field>
-              <Field label="เวลาออก">
+              <Field label="Check-out time">
                 <Input type="datetime-local" value={form.check_out} onFocus={() => !form.check_out && setForm({ ...form, check_out: defaultTime("18:00") })}
                   onChange={(e) => setForm({ ...form, check_out: e.target.value })} />
               </Field>
             </>
           )}
-          <Field label="แพ็กเกจที่ตัดโควตา">
+          <Field label="Package used">
             <Select value={form.enrollment} onChange={(e) => setForm({ ...form, enrollment: e.target.value })}>
               <option value="">ไม่ตัดแพ็กเกจ (จ่ายรายครั้ง)</option>
               {packages.map((p) => <option key={p.id} value={p.id}>{p.course_name} (เหลือ {fmtQuota(p.remaining, p.quota_unit)})</option>)}
             </Select>
           </Field>
-          <Field label="ค่าเรียนรายครั้ง (บาท)">
+          <Field label="Pay-per-visit fee (฿)">
             <Input type="number" min="0" value={form.fee} onChange={(e) => setForm({ ...form, fee: e.target.value })} />
           </Field>
           {record.session_id == null ? (
@@ -117,31 +119,16 @@ export function EditAttendanceDialog({ record, onClose, onSaved }: { record: Att
           ) : (
             <p className="self-end text-xs text-muted-foreground">ผูกกับคาบในตารางเรียนแล้ว (เปลี่ยนครูที่หน้าตารางเรียน)</p>
           )}
-          <Field label="หมายเหตุ" className="sm:col-span-2"><Input value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} /></Field>
-          <Field label="เหตุผลในการแก้ไข *" className="sm:col-span-2">
-            <Textarea value={reason} onChange={(e) => setReason(e.target.value)} placeholder="เช่น เด็กสแกนออกช้ากว่าเวลาเลิกจริง" />
-          </Field>
+          <Field label="Note" className="sm:col-span-2"><Input value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} /></Field>
           {error && <p className="text-sm text-destructive sm:col-span-2">{error}</p>}
-          <div className="flex justify-end gap-2 sm:col-span-2">
-            <Button type="button" variant="outline" onClick={onClose}>ยกเลิก</Button>
-            <Button type="submit" disabled={busy}>บันทึกการแก้ไข</Button>
+          <div className="flex justify-between gap-2 sm:col-span-2">
+            <Button type="button" variant="destructive" disabled={busy} onClick={() => void remove()}><Trash2 className="h-4 w-4" />Delete</Button>
+            <div className="flex gap-2">
+              <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+              <Button type="submit" disabled={busy}>Save</Button>
+            </div>
           </div>
         </form>
-        {history.length > 0 && (
-          <div className="mt-5 border-t border-border pt-3">
-            <div className="mb-2 text-sm font-semibold">ประวัติการแก้ไข</div>
-            <ul className="max-h-48 space-y-1.5 overflow-y-auto text-xs">
-              {history.map((h) => (
-                <li key={h.id} className="rounded bg-muted px-2 py-1">
-                  <span className="font-medium">{FIELD_LABEL[h.field] ?? h.field}</span>: {fmtValue(h.field, h.old_value)} → {fmtValue(h.field, h.new_value)}
-                  <div className="text-muted-foreground">
-                    “{h.reason}” · {h.edited_by_name} · {new Date(h.edited_at).toLocaleString("th-TH", { timeZone: "Asia/Bangkok", dateStyle: "short", timeStyle: "short" })}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
       </DialogContent>
     </Dialog>
   );
@@ -212,11 +199,11 @@ export function ManualCheckinDialog({ defaultDate, onClose, onSaved }: { default
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>เช็คชื่อแบบแมนนวล</DialogTitle>
+          <DialogTitle>Manual check-in</DialogTitle>
           <DialogDescription>ใช้เมื่อนักเรียนลืม/ทำบัตรหาย หรือบันทึกย้อนหลัง</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-3">
-          <Field label="นักเรียน *">
+          <Field label="Student *">
             <Input placeholder="ค้นหาชื่อ / ชื่อเล่น / รหัส" value={q} onChange={(e) => setQ(e.target.value)} />
             <div className="mt-1 max-h-40 overflow-y-auto rounded-md border border-border">
               {students.map((s) => (
@@ -229,43 +216,43 @@ export function ManualCheckinDialog({ defaultDate, onClose, onSaved }: { default
             </div>
           </Field>
           <div className="grid grid-cols-2 gap-3">
-            <Field label="วันที่"><Input type="date" value={day} onChange={(e) => setDay(e.target.value)} required /></Field>
-            <Field label="สถานะ">
+            <Field label="Date"><Input type="date" value={day} onChange={(e) => setDay(e.target.value)} required /></Field>
+            <Field label="Status">
               <Select value={status} onChange={(e) => setStatus(e.target.value as AttStatus)}>
                 {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </Select>
             </Field>
             {status === "present" && (
               <>
-                <Field label="เวลาเข้า *"><Input type="time" value={cin} onChange={(e) => setCin(e.target.value)} required /></Field>
-                <Field label="เวลาออก"><Input type="time" value={cout} onChange={(e) => setCout(e.target.value)} /></Field>
+                <Field label="Check-in time *"><Input type="time" value={cin} onChange={(e) => setCin(e.target.value)} required /></Field>
+                <Field label="Check-out time"><Input type="time" value={cout} onChange={(e) => setCout(e.target.value)} /></Field>
               </>
             )}
           </div>
           <div className="grid grid-cols-2 gap-3">
-            <Field label="แพ็กเกจที่ตัดโควตา">
+            <Field label="Package used">
               <Select value={pkg} onChange={(e) => setPkg(e.target.value)}>
                 <option value="auto">อัตโนมัติ (ใกล้หมดอายุก่อน)</option>
                 <option value="none">ไม่ตัด (จ่ายรายครั้ง)</option>
                 {packages.map((p) => <option key={p.id} value={p.id}>{p.course_name} (เหลือ {fmtQuota(p.remaining, p.quota_unit)})</option>)}
               </Select>
             </Field>
-            <Field label="ค่าเรียนรายครั้ง (บาท)"><Input type="number" min="0" value={fee} onChange={(e) => setFee(e.target.value)} placeholder="ถ้าจ่ายรายครั้ง" /></Field>
+            <Field label="Pay-per-visit fee (฿)"><Input type="number" min="0" value={fee} onChange={(e) => setFee(e.target.value)} placeholder="ถ้าจ่ายรายครั้ง" /></Field>
             <Field label="ครูผู้สอน (ถ้าไม่มีในตารางเรียน)"><TeacherSelect teachers={teachers} value={teacher} onChange={setTeacher} /></Field>
           </div>
           {status === "present" && leaves.length > 0 && (
-            <Field label="เป็นการเรียนชดเชยของวันลา">
+            <Field label="Make-up for a leave day">
               <Select value={makeupFor} onChange={(e) => setMakeupFor(e.target.value)}>
                 <option value="">— ไม่ใช่การชดเชย —</option>
                 {leaves.map((l) => <option key={l.id} value={l.id}>ลาวันที่ {fmtThaiDate(l.attend_date)}{l.course_name ? ` · ${l.course_name}` : ""}</option>)}
               </Select>
             </Field>
           )}
-          <Field label="หมายเหตุ"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="เช่น ลืมบัตร" /></Field>
+          <Field label="Note"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="เช่น ลืมบัตร" /></Field>
           {error && <p className="text-sm text-destructive">{error}</p>}
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={onClose}>ยกเลิก</Button>
-            <Button type="submit" disabled={busy}>บันทึก</Button>
+            <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+            <Button type="submit" disabled={busy}>Save</Button>
           </div>
         </form>
       </DialogContent>
@@ -286,4 +273,13 @@ function TeacherSelect({ teachers, value, onChange }: { teachers: Teacher[]; val
       {teachers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
     </Select>
   );
+}
+
+/** Ask before deleting a check-in (quota it used is given back). */
+export async function confirmDelete(rec: Pick<Attendance, "attend_date" | "student_nickname">): Promise<boolean> {
+  return window.confirm(`Delete this check-in?\nลบการเช็คชื่อของ ${rec.student_nickname ?? ""} วันที่ ${fmtThaiDate(rec.attend_date)}\n(ถ้าตัดโควตาไปแล้ว ระบบจะคืนโควตาให้)`);
+}
+
+export async function deleteAttendance(id: number): Promise<void> {
+  await api(`/api/attendance/${id}`, { method: "DELETE" });
 }

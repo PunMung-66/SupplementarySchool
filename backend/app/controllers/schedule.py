@@ -8,13 +8,15 @@ from ..schemas import (
     SessionRosterOut, SessionUpdate, TeacherIn, TeacherOut, TeacherUpdate,
 )
 
+from ..services.search import search
+
 router = APIRouter(prefix="/api", tags=["schedule"])
 
 
 # ---------- teachers / rooms ----------
 @router.get("/teachers", response_model=list[TeacherOut])
-def list_teachers(_: StaffDep, svc: ResourceServiceDep, active_only: bool = False):
-    return svc.list_teachers(active_only)
+def list_teachers(_: StaffDep, svc: ResourceServiceDep, active_only: bool = False, q: str | None = None):
+    return search(svc.list_teachers(active_only), q, "name", "phone")
 
 
 @router.post("/teachers", response_model=TeacherOut, status_code=201)
@@ -28,8 +30,8 @@ def update_teacher(teacher_id: int, data: TeacherUpdate, _: StaffDep, svc: Resou
 
 
 @router.get("/rooms", response_model=list[RoomOut])
-def list_rooms(_: StaffDep, svc: ResourceServiceDep):
-    return svc.list_rooms()
+def list_rooms(_: StaffDep, svc: ResourceServiceDep, q: str | None = None):
+    return search(svc.list_rooms(), q, "name")
 
 
 @router.post("/rooms", response_model=RoomOut, status_code=201)
@@ -44,8 +46,8 @@ def update_room(room_id: int, data: RoomIn, _: StaffDep, svc: ResourceServiceDep
 
 # ---------- recurring classes ----------
 @router.get("/classes", response_model=list[ClassOut])
-def list_classes(_: StaffDep, svc: ScheduleServiceDep):
-    return svc.list_classes()
+def list_classes(_: StaffDep, svc: ScheduleServiceDep, q: str | None = None):
+    return search(svc.list_classes(), q, "name", "label", "course_name", "teacher_name", "room_name")
 
 
 @router.post("/classes", response_model=ClassOut, status_code=201)

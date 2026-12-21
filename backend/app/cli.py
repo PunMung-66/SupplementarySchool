@@ -1,6 +1,7 @@
 """Admin CLI.  Usage (from backend/):
     python -m app.cli create-admin --username admin --name "ครูหมวย"
     python -m app.cli forgotten-checkouts
+    python -m app.cli seed-demo --full     # demo data, only on an empty database
 """
 import argparse
 import getpass
@@ -29,7 +30,9 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--name", default="Admin")
     c.add_argument("--password", help="omit to be prompted")
     sub.add_parser("forgotten-checkouts", help="list records flagged 'ลืมสแกนออก'")
-    sub.add_parser("seed-demo", help="optional demo data: teachers หมวย, Ben, OTWO, โอม")
+    d = sub.add_parser("seed-demo", help="optional demo data: teachers หมวย, Ben, OTWO, โอม")
+    d.add_argument("--full", action="store_true",
+                   help="full demo (rooms, courses, classes, 20 students, check-ins and payments since Oct 2026); empty DB only")
     args = p.parse_args(argv)
 
     with Session(get_engine()) as s:
@@ -40,6 +43,11 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
             AuthService(UserRepository(s)).ensure_admin(args.username, args.name, pw)
             print(f"admin '{args.username}' ready")
+        elif args.cmd == "seed-demo" and args.full:
+            from .demo import seed_full
+            from .main import app
+            print("database:", s.get_bind().url)
+            seed_full(app, s.get_bind())
         elif args.cmd == "seed-demo":
             from .repositories.schedule import RoomRepository, TeacherRepository
             from .services.schedule import ResourceService

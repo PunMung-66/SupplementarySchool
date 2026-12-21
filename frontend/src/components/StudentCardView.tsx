@@ -8,7 +8,7 @@ export function StudentCardView({ student, className }: { student: Student; clas
   const card = student.active_card;
   return (
     <div
-      className={cn("relative flex flex-col overflow-hidden rounded-[3mm] border border-slate-200 bg-white text-slate-900", className)}
+      className={cn("relative flex flex-col overflow-hidden rounded-[3mm] border border-slate-200 bg-card text-foreground", className)}
       style={{ width: "85.6mm", height: "54mm", printColorAdjust: "exact", WebkitPrintColorAdjust: "exact" }}
     >
       <div className="flex items-center gap-[2mm] bg-primary px-[3mm] py-[1.6mm] text-white" style={{ borderBottom: "0.8mm solid #ec4899" }}>

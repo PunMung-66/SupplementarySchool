@@ -1,5 +1,10 @@
+import { useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
-import { BookOpen, CalendarClock, CalendarDays, CalendarRange, GraduationCap, HandCoins, LogOut, QrCode, UserCog, Users, Wallet } from "lucide-react";
+import {
+  BookOpen, CalendarClock, CalendarRange, GraduationCap, HandCoins, LayoutDashboard, ListChecks, LogOut, Menu, QrCode,
+  Settings, UserCog, Users, Wallet, type LucideIcon,
+} from "lucide-react";
+import { ThemeProvider } from "@/lib/theme";
 import { AuthProvider, useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -15,56 +20,92 @@ import TeachersPage from "@/pages/TeachersPage";
 import TimetablePage from "@/pages/TimetablePage";
 import TodayPage from "@/pages/TodayPage";
 import UsersPage from "@/pages/UsersPage";
-import RevenuePage from "@/pages/RevenuePage";
+import { CheckinRevenuePage, CourseRevenuePage } from "@/pages/ReportsPages";
+import SettingsPage from "@/pages/SettingsPage";
 import TeacherPayPage from "@/pages/TeacherPayPage";
+
+type NavItem = { to: string; label: string; icon: LucideIcon };
 
 function Shell() {
   const { user, loading, logout } = useAuth();
   const location = useLocation();
-  if (loading) return <div className="p-10 text-center text-muted-foreground">กำลังโหลด…</div>;
+  const [open, setOpen] = useState(false);
+  useEffect(() => setOpen(false), [location.pathname]);
+  if (loading) return <div className="p-10 text-center text-muted-foreground">Loading…</div>;
   if (!user) return <LoginPage />;
   const isTeacher = user.role === "teacher";
+  const isAdmin = user.role === "admin";
   const printing = location.pathname.startsWith("/cards/print");
   // Teachers: read-only, their own timetable only (the API enforces this too)
-  const nav = isTeacher
-    ? [{ to: "/timetable", label: "ตารางสอนของฉัน", icon: CalendarRange }]
+  const groups: { title?: string; items: NavItem[] }[] = isTeacher
+    ? [{ items: [{ to: "/timetable", label: "My timetable", icon: CalendarRange }] }]
     : [
-        { to: "/scan", label: "สแกนเช็คชื่อ", icon: QrCode },
-        { to: "/today", label: "คลาสวันนี้", icon: CalendarClock },
-        { to: "/dashboard", label: "แดชบอร์ด", icon: CalendarDays },
-        { to: "/schedule", label: "ตารางเรียน", icon: CalendarRange },
-        { to: "/students", label: "นักเรียน", icon: Users },
-        { to: "/courses", label: "คอร์ส", icon: BookOpen },
-        { to: "/teachers", label: "ครู / ห้อง", icon: GraduationCap },
+        { items: [
+          { to: "/scan", label: "Check-in", icon: QrCode },
+          { to: "/today", label: "Today's classes", icon: CalendarClock },
+          { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+          { to: "/schedule", label: "Schedule", icon: CalendarRange },
+        ] },
+        { title: "Data", items: [
+          { to: "/students", label: "Students", icon: Users },
+          { to: "/courses", label: "Courses", icon: BookOpen },
+          { to: "/teachers", label: "Teachers & Rooms", icon: GraduationCap },
+        ] },
         // money + accounts: owner only (the API enforces this too)
-        ...(user.role === "admin"
-          ? [
-              { to: "/reports/revenue", label: "รายได้", icon: Wallet },
-              { to: "/reports/teacher-pay", label: "ค่าสอน", icon: HandCoins },
-              { to: "/users", label: "บัญชีผู้ใช้", icon: UserCog },
-            ]
-          : []),
+        ...(isAdmin ? [
+          { title: "Reports", items: [
+            { to: "/reports/courses", label: "Revenue by course", icon: Wallet },
+            { to: "/reports/checkins", label: "Check-in revenue", icon: ListChecks },
+            { to: "/reports/teacher-pay", label: "Teacher pay", icon: HandCoins },
+          ] },
+          { title: "Admin", items: [
+            { to: "/users", label: "Users", icon: UserCog },
+            { to: "/settings", label: "Settings", icon: Settings },
+          ] },
+        ] : []),
       ];
+
+  const sidebar = (
+    <nav className="flex h-full flex-col gap-4 overflow-y-auto p-3">
+      <div className="px-2 pt-1 text-lg font-bold text-primary">ครูหมวย</div>
+      {groups.map((g, i) => (
+        <div key={i} className="space-y-0.5">
+          {g.title && <div className="px-2 pb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{g.title}</div>}
+          {g.items.map(({ to, label, icon: Icon }) => (
+            <NavLink key={to} to={to}
+              className={({ isActive }) => cn("flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium",
+                isActive ? "bg-primary text-primary-foreground" : "text-foreground/80 hover:bg-muted")}>
+              <Icon className="h-4 w-4 shrink-0" />{label}
+            </NavLink>
+          ))}
+        </div>
+      ))}
+      <div className="mt-auto flex items-center gap-2 border-t border-border px-2 pt-3 text-sm">
+        <span className="truncate">{user.display_name}</span>
+        <Button variant="ghost" size="icon" className="ml-auto" onClick={logout} title="Log out"><LogOut className="h-4 w-4" /></Button>
+      </div>
+    </nav>
+  );
+
   return (
     <div className="min-h-screen">
       {!printing && (
-        <header className="no-print sticky top-0 z-40 border-b border-border bg-white/90 backdrop-blur">
-          <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-1 px-4 py-2">
-            <span className="mr-4 font-bold text-primary">ครูหมวย · เช็คชื่อ</span>
-            {nav.map(({ to, label, icon: Icon }) => (
-              <NavLink key={to} to={to}
-                className={({ isActive }) => cn("flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm", isActive ? "bg-primary text-white" : "hover:bg-muted")}>
-                <Icon className="h-4 w-4" />{label}
-              </NavLink>
-            ))}
-            <div className="ml-auto flex items-center gap-2 text-sm text-muted-foreground">
-              {user.display_name}
-              <Button variant="ghost" size="icon" onClick={logout} title="ออกจากระบบ"><LogOut className="h-4 w-4" /></Button>
+        <>
+          <aside className="no-print fixed inset-y-0 left-0 z-40 hidden w-56 border-r border-border bg-card lg:block">{sidebar}</aside>
+          <header className="no-print sticky top-0 z-30 flex items-center gap-2 border-b border-border bg-card px-3 py-2 lg:hidden">
+            <Button variant="ghost" size="icon" onClick={() => setOpen(true)} aria-label="Open menu"><Menu className="h-5 w-5" /></Button>
+            <span className="font-bold text-primary">ครูหมวย</span>
+          </header>
+          {open && (
+            <div className="no-print fixed inset-0 z-50 lg:hidden">
+              <div className="absolute inset-0 bg-black/40" onClick={() => setOpen(false)} />
+              <aside className="absolute inset-y-0 left-0 w-64 bg-card shadow-xl">{sidebar}</aside>
             </div>
-          </div>
-        </header>
+          )}
+        </>
       )}
-      <main className={cn(!printing && "mx-auto max-w-7xl p-4")}>
+      <main className={cn(!printing && "p-4 lg:ml-56 lg:p-6")}>
+        <div className={cn(!printing && "mx-auto max-w-7xl")}>
         {isTeacher ? (
           <Routes>
             <Route path="/timetable" element={<TimetablePage />} />
@@ -83,16 +124,20 @@ function Shell() {
           <Route path="/teachers" element={<TeachersPage />} />
           <Route path="/timetable" element={<TimetablePage />} />
           <Route path="/timetable/:teacherId" element={<TimetablePage />} />
-          {user.role === "admin" && (
+          {isAdmin && (
             <>
-              <Route path="/reports/revenue" element={<RevenuePage />} />
+              <Route path="/reports/courses" element={<CourseRevenuePage />} />
+              <Route path="/reports/checkins" element={<CheckinRevenuePage />} />
+              <Route path="/reports/revenue" element={<Navigate to="/reports/courses" replace />} />
               <Route path="/reports/teacher-pay" element={<TeacherPayPage />} />
               <Route path="/users" element={<UsersPage />} />
+              <Route path="/settings" element={<SettingsPage />} />
             </>
           )}
           <Route path="*" element={<Navigate to="/scan" replace />} />
         </Routes>
         )}
+        </div>
       </main>
     </div>
   );
@@ -100,8 +145,10 @@ function Shell() {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <Shell />
-    </AuthProvider>
+    <ThemeProvider>
+      <AuthProvider>
+        <Shell />
+      </AuthProvider>
+    </ThemeProvider>
   );
 }

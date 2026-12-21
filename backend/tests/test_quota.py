@@ -318,11 +318,10 @@ def test_no_package_flag_skips_deduction(client, make_student, make_course, sell
 
 
 # ---------- manual adjust ----------
-def test_manual_adjust_requires_reason_and_shows_in_ledger(client, make_student, make_course, sell):
+def test_manual_adjust_shows_in_ledger(client, make_student, make_course, sell):
     s = make_student()
     e = sell(s["id"], make_course()["id"])
     url = f"/api/enrollments/{e['id']}/adjust"
-    assert client.post(url, json={"delta": 2, "note": ""}).status_code == 422
     assert client.post(url, json={"delta": 0, "note": "x"}).status_code == 422
     r = client.post(url, json={"delta": 2, "note": "แถมให้ 2 ครั้ง"})
     assert r.status_code == 200 and r.json()["remaining"] == 12

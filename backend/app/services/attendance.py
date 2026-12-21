@@ -161,7 +161,7 @@ class AttendanceService:
     def _log(self, rec: Attendance, field: str, old, new, reason: str, user_id: int, now: datetime) -> None:
         self.attendance.add_edit(AttendanceEdit(
             attendance_id=rec.id, field=field, old_value=fmt_value(old), new_value=fmt_value(new),
-            reason=reason, edited_by=user_id, edited_at=now,
+            reason=reason or "-", edited_by=user_id, edited_at=now,
         ))
 
     # ---------- scan ----------
@@ -177,13 +177,22 @@ class AttendanceService:
         self.quota.sync_attendance(rec, user_id, now)
         return self.attendance.save(rec)
 
-    def scan(self, qr_token: str, user_id: int, now: datetime) -> tuple[str, str, Student, Attendance]:
-        card = self.cards.by_token(qr_token.strip())
-        if card is None:
-            raise NotFound("ไม่พบบัตรนี้ในระบบ")
-        if card.revoked_at is not None:
-            raise Gone("บัตรนี้ถูกยกเลิกแล้ว กรุณาใช้บัตรใบใหม่")
-        student = self.students.get(card.student_id)
+    def scan(self, qr_token: str | None, user_id: int, now: datetime, student_id: int | None = None,
+             student_code: str | None = None) -> tuple[str, str, Student, Attendance]:
+        """Check in / out by card QR token, or by student (id or code) when the card is not at hand."""
+        if qr_token:
+            card = self.cards.by_token(qr_token.strip())
+            if card is None:
+                raise NotFound("ไม่พบบัตรนี้ในระบบ")
+            if card.revoked_at is not None:
+                raise Gone("บัตรนี้ถูกยกเลิกแล้ว กรุณาใช้บัตรใบใหม่")
+            student = self.students.get(card.student_id)
+        elif student_id is not None:
+            student = self.students.get(student_id)
+        else:
+            student = self.students.by_code((student_code or "").strip().upper())
+        if student is None and not qr_token:
+            raise NotFound("ไม่พบนักเรียนรหัสนี้")
         if student is None or student.status != StudentStatus.active.value:
             raise Forbidden("นักเรียนคนนี้ไม่ได้อยู่ในสถานะใช้งาน")
 
@@ -360,8 +369,17 @@ class AttendanceService:
             setattr(rec, f, new[f])
         if "enrollment_id" in changed:
             self._link(rec)
-        self.quota.sync_attendance(rec, user_id, now, note=f"แก้ไขการเช็คชื่อ: {data.reason}")
+        self.quota.sync_attendance(rec, user_id, now, note="แก้ไขการเช็คชื่อ" + (f": {data.reason}" if data.reason else ""))
         return self.attendance.save(rec)
+
+    def delete(self, attendance_id: int, user_id: int, now: datetime) -> None:
+        """Remove a check-in record. Quota it used is given back with compensating ledger rows
+        (the ledger stays append-only; its rows just lose the link to the deleted record)."""
+        rec = self.get(attendance_id)
+        rec.enrollment_id = None
+        self.quota.sync_attendance(rec, user_id, now, note=f"ลบการเช็คชื่อวันที่ {rec.attend_date:%d/%m/%Y}")
+        self.attendance.flush()
+        self.attendance.delete_record(rec)
 
     def edit_history(self, attendance_id: int) -> list[AttendanceEditOut]:
         self.get(attendance_id)

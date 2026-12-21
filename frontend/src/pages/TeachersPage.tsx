@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { CalendarRange, Pencil, Plus } from "lucide-react";
 import { api, type Room, type Teacher } from "@/lib/api";
+import { SearchBox } from "@/components/SearchBox";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Field, Input, Select } from "@/components/ui/input";
@@ -14,25 +15,31 @@ export default function TeachersPage() {
   const [rooms, setRooms] = useState<Room[]>([]);
   const [editT, setEditT] = useState<Teacher | "new" | null>(null);
   const [editR, setEditR] = useState<Room | "new" | null>(null);
+  const [qt, setQt] = useState("");
+  const [qr, setQr] = useState("");
+  const onSearchT = useCallback((v: string) => setQt(v), []);
+  const onSearchR = useCallback((v: string) => setQr(v), []);
   const load = useCallback(async () => {
-    const [t, r] = await Promise.all([api<Teacher[]>("/api/teachers"), api<Room[]>("/api/rooms")]);
+    const qs = (q: string) => (q ? `?q=${encodeURIComponent(q)}` : "");
+    const [t, r] = await Promise.all([api<Teacher[]>(`/api/teachers${qs(qt)}`), api<Room[]>(`/api/rooms${qs(qr)}`)]);
     setTeachers(t);
     setRooms(r);
-  }, []);
+  }, [qt, qr]);
   useEffect(() => { void load(); }, [load]);
   const done = () => { setEditT(null); setEditR(null); void load(); };
 
   return (
     <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
       <div className="space-y-3">
-        <div className="flex items-center">
-          <h1 className="mr-auto text-2xl font-bold">ครู</h1>
-          <Button onClick={() => setEditT("new")}><Plus className="h-4 w-4" />เพิ่มครู</Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="mr-auto text-2xl font-bold">Teachers</h1>
+          <SearchBox onSearch={onSearchT} placeholder="Search teacher…" className="max-w-56" />
+          <Button onClick={() => setEditT("new")}><Plus className="h-4 w-4" />Add teacher</Button>
         </div>
         <Card>
           <CardContent className="p-0">
             <Table>
-              <THead><tr><Th>ชื่อ</Th><Th>โทร</Th><Th>ค่าสอน</Th><Th>สถานะ</Th><Th></Th></tr></THead>
+              <THead><tr><Th>Name</Th><Th>Phone</Th><Th>Pay rate</Th><Th>Status</Th><Th></Th></tr></THead>
               <TBody>
                 {teachers.map((t) => (
                   <tr key={t.id} className={t.is_active ? "" : "opacity-60"}>
@@ -42,7 +49,7 @@ export default function TeachersPage() {
                     <Td>{t.is_active ? <Badge variant="success">สอนอยู่</Badge> : <Badge variant="muted">พัก</Badge>}</Td>
                     <Td className="whitespace-nowrap">
                       <Button size="sm" variant="ghost" asChild><Link to={`/timetable/${t.id}`}><CalendarRange className="h-4 w-4" />ตารางสอน</Link></Button>
-                      <Button size="sm" variant="ghost" onClick={() => setEditT(t)}><Pencil className="h-4 w-4" />แก้ไข</Button>
+                      <Button size="sm" variant="ghost" onClick={() => setEditT(t)}><Pencil className="h-4 w-4" />Edit</Button>
                     </Td>
                   </tr>
                 ))}
@@ -53,20 +60,21 @@ export default function TeachersPage() {
         </Card>
       </div>
       <div className="space-y-3">
-        <div className="flex items-center">
-          <h2 className="mr-auto text-2xl font-bold">ห้องเรียน</h2>
-          <Button variant="outline" onClick={() => setEditR("new")}><Plus className="h-4 w-4" />เพิ่มห้อง</Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="mr-auto text-2xl font-bold">Rooms</h2>
+          <SearchBox onSearch={onSearchR} placeholder="Search room…" className="max-w-40" />
+          <Button variant="outline" onClick={() => setEditR("new")}><Plus className="h-4 w-4" />Add room</Button>
         </div>
         <Card>
           <CardContent className="p-0">
             <Table>
-              <THead><tr><Th>ห้อง</Th><Th>จุ (คน)</Th><Th></Th></tr></THead>
+              <THead><tr><Th>Room</Th><Th>Capacity</Th><Th></Th></tr></THead>
               <TBody>
                 {rooms.map((r) => (
                   <tr key={r.id}>
                     <Td className="font-semibold">{r.name}</Td>
                     <Td>{r.capacity ?? "-"}</Td>
-                    <Td><Button size="sm" variant="ghost" onClick={() => setEditR(r)} title="แก้ไข"><Pencil className="h-4 w-4" /></Button></Td>
+                    <Td><Button size="sm" variant="ghost" onClick={() => setEditR(r)} title="Edit"><Pencil className="h-4 w-4" /></Button></Td>
                   </tr>
                 ))}
                 {!rooms.length && <tr><Td colSpan={3} className="text-center text-muted-foreground">ยังไม่มีห้อง</Td></tr>}
@@ -104,22 +112,22 @@ function TeacherDialog({ t, onClose, onSaved }: { t: Teacher | null; onClose: ()
       <DialogContent>
         <DialogHeader><DialogTitle>{t ? "แก้ไขครู" : "เพิ่มครู"}</DialogTitle></DialogHeader>
         <form onSubmit={submit} className="grid gap-3 sm:grid-cols-2">
-          <Field label="ชื่อ"><Input required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
-          <Field label="โทร"><Input value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field>
+          <Field label="Name"><Input required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
+          <Field label="Phone"><Input value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field>
           <Field label="คิดค่าสอนแบบ">
             <Select value={f.pay_type} onChange={(e) => setF({ ...f, pay_type: e.target.value as "hour" | "session" })}>
-              <option value="hour">รายชั่วโมง</option>
-              <option value="session">รายครั้ง</option>
+              <option value="hour">Per hour</option>
+              <option value="session">Per session</option>
             </Select>
           </Field>
-          <Field label="อัตรา (บาท)"><Input type="number" min={0} step="0.01" value={f.pay_rate} onChange={(e) => setF({ ...f, pay_rate: e.target.value })} /></Field>
+          <Field label="Rate (฿)"><Input type="number" min={0} step="0.01" value={f.pay_rate} onChange={(e) => setF({ ...f, pay_rate: e.target.value })} /></Field>
           <label className="flex items-center gap-2 text-sm sm:col-span-2">
             <input type="checkbox" checked={f.is_active} onChange={(e) => setF({ ...f, is_active: e.target.checked })} />ยังสอนอยู่
           </label>
           {error && <p className="text-sm text-destructive sm:col-span-2">{error}</p>}
           <div className="flex justify-end gap-2 sm:col-span-2">
-            <Button type="button" variant="outline" onClick={onClose}>ยกเลิก</Button>
-            <Button type="submit">บันทึก</Button>
+            <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+            <Button type="submit">Save</Button>
           </div>
         </form>
       </DialogContent>
@@ -147,12 +155,12 @@ function RoomDialog({ r, onClose, onSaved }: { r: Room | null; onClose: () => vo
       <DialogContent>
         <DialogHeader><DialogTitle>{r ? "แก้ไขห้อง" : "เพิ่มห้อง"}</DialogTitle></DialogHeader>
         <form onSubmit={submit} className="grid gap-3 sm:grid-cols-2">
-          <Field label="ชื่อห้อง"><Input required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
-          <Field label="จุได้ (คน)"><Input type="number" min={1} value={f.capacity} onChange={(e) => setF({ ...f, capacity: e.target.value })} /></Field>
+          <Field label="Room name"><Input required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
+          <Field label="Capacity"><Input type="number" min={1} value={f.capacity} onChange={(e) => setF({ ...f, capacity: e.target.value })} /></Field>
           {error && <p className="text-sm text-destructive sm:col-span-2">{error}</p>}
           <div className="flex justify-end gap-2 sm:col-span-2">
-            <Button type="button" variant="outline" onClick={onClose}>ยกเลิก</Button>
-            <Button type="submit">บันทึก</Button>
+            <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+            <Button type="submit">Save</Button>
           </div>
         </form>
       </DialogContent>

@@ -22,9 +22,9 @@ export default function TodayPage() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        <h1 className="mr-auto text-2xl font-bold">คลาสวันนี้ <span className="text-base font-normal text-muted-foreground">{fmtThaiDate(day)}</span></h1>
+        <h1 className="mr-auto text-2xl font-bold">Today's classes <span className="text-base font-normal text-muted-foreground">{fmtThaiDate(day)}</span></h1>
         <Input type="date" value={day} onChange={(e) => setDay(e.target.value)} className="w-44" />
-        <Button variant="outline" onClick={() => void load()}><RefreshCw className="h-4 w-4" />รีเฟรช</Button>
+        <Button variant="outline" onClick={() => void load()}><RefreshCw className="h-4 w-4" />Refresh</Button>
       </div>
       {!rosters.length && <p className="text-muted-foreground">ไม่มีคาบเรียนในวันนี้</p>}
       <div className="grid gap-4 lg:grid-cols-2">

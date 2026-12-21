@@ -49,20 +49,20 @@ export default function StudentsPage() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        <h1 className="mr-auto text-2xl font-bold">นักเรียน</h1>
+        <h1 className="mr-auto text-2xl font-bold">Students</h1>
         <div className="relative">
           <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
-          <Input className="w-64 pl-8" placeholder="ค้นหาชื่อ / ชื่อเล่น / รหัส" value={q} onChange={(e) => setQ(e.target.value)} />
+          <Input className="w-64 pl-8" placeholder="Search name / nickname / ID" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" />
         </div>
-        <Select className="w-36" value={status} onChange={(e) => setStatus(e.target.value)}>
-          <option value="active">กำลังเรียน</option>
-          <option value="inactive">หยุดเรียน</option>
-          <option value="">ทั้งหมด</option>
+        <Select className="w-36" value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status">
+          <option value="active">Active</option>
+          <option value="inactive">Inactive</option>
+          <option value="">All</option>
         </Select>
         <Button variant="outline" disabled={!selected.size} onClick={() => navigate(`/cards/print?ids=${[...selected].join(",")}`)}>
-          <Printer className="h-4 w-4" />พิมพ์บัตร ({selected.size})
+          <Printer className="h-4 w-4" />Print cards ({selected.size})
         </Button>
-        <Button onClick={() => setEditing("new")}><Plus className="h-4 w-4" />เพิ่มนักเรียน</Button>
+        <Button onClick={() => setEditing("new")}><Plus className="h-4 w-4" />Add student</Button>
       </div>
 
       <Card>
@@ -71,10 +71,10 @@ export default function StudentsPage() {
             <THead>
               <tr>
                 <Th className="w-8">
-                  <input type="checkbox" aria-label="เลือกทั้งหมด" checked={allSelected}
+                  <input type="checkbox" aria-label="Select all" checked={allSelected}
                     onChange={() => setSelected(allSelected ? new Set() : new Set(students.map((s) => s.id)))} />
                 </Th>
-                <Th>รหัส</Th><Th></Th><Th>ชื่อเล่น</Th><Th>ชื่อ-นามสกุล</Th><Th>ชั้น / โรงเรียน</Th><Th>ผู้ปกครอง</Th><Th>ค่าคอร์ส</Th><Th>บัตร</Th><Th></Th>
+                <Th>ID</Th><Th></Th><Th>Nickname</Th><Th>Name</Th><Th>Grade / School</Th><Th>Parent</Th><Th>Payment</Th><Th>Card</Th><Th></Th>
               </tr>
             </THead>
             <TBody>
@@ -84,14 +84,14 @@ export default function StudentsPage() {
                   <Td className="font-mono text-xs">{s.student_code}</Td>
                   <Td><StudentAvatar url={s.photo_url} className="h-10 w-8" /></Td>
                   <Td className="font-semibold"><Link to={`/students/${s.id}`} className="text-primary hover:underline">{s.nickname}</Link></Td>
-                  <Td>{s.first_name} {s.last_name}{s.status === "inactive" && <Badge variant="muted" className="ml-2">หยุดเรียน</Badge>}</Td>
+                  <Td>{s.first_name} {s.last_name}{s.status === "inactive" && <Badge variant="muted" className="ml-2">Inactive</Badge>}</Td>
                   <Td className="text-muted-foreground">{[s.grade, s.school].filter(Boolean).join(" · ") || "-"}</Td>
                   <Td className="text-muted-foreground">{[s.parent_name, s.parent_phone].filter(Boolean).join(" · ") || "-"}</Td>
                   <Td><PayBadge o={owing.get(s.id)} /></Td>
                   <Td>{s.active_card ? <Badge variant="success">มีบัตร</Badge> : <Badge variant="warning">ยังไม่มี</Badge>}</Td>
                   <Td className="whitespace-nowrap text-right">
-                    <Button size="sm" variant="ghost" onClick={() => setCardFor(s)}><IdCard className="h-4 w-4" />บัตร</Button>
-                    <Button size="sm" variant="ghost" onClick={() => setEditing(s)}><Pencil className="h-4 w-4" />แก้ไข</Button>
+                    <Button size="sm" variant="ghost" onClick={() => setCardFor(s)}><IdCard className="h-4 w-4" />Card</Button>
+                    <Button size="sm" variant="ghost" onClick={() => setEditing(s)}><Pencil className="h-4 w-4" />Edit</Button>
                   </Td>
                 </tr>
               ))}
@@ -153,26 +153,26 @@ function StudentFormDialog({ student, onClose, onSaved }: { student: Student | n
           <DialogDescription>รหัสนักเรียนสร้างอัตโนมัติ · ช่องที่มี * ต้องกรอก</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="grid gap-3 sm:grid-cols-2">
-          <Field label="ชื่อเล่น *"><Input value={form.nickname} onChange={set("nickname")} required /></Field>
-          <Field label="ชื่อจริง *"><Input value={form.first_name} onChange={set("first_name")} required /></Field>
-          <Field label="นามสกุล"><Input value={form.last_name} onChange={set("last_name")} /></Field>
-          <Field label="ชั้น"><Input value={form.grade} onChange={set("grade")} placeholder="เช่น ป.5, ม.2" /></Field>
-          <Field label="โรงเรียน"><Input value={form.school} onChange={set("school")} /></Field>
-          <Field label="สถานะ">
+          <Field label="Nickname *"><Input value={form.nickname} onChange={set("nickname")} required /></Field>
+          <Field label="First name *"><Input value={form.first_name} onChange={set("first_name")} required /></Field>
+          <Field label="Last name"><Input value={form.last_name} onChange={set("last_name")} /></Field>
+          <Field label="Grade"><Input value={form.grade} onChange={set("grade")} placeholder="เช่น ป.5, ม.2" /></Field>
+          <Field label="School"><Input value={form.school} onChange={set("school")} /></Field>
+          <Field label="Status">
             <Select value={form.status} onChange={set("status")}>
-              <option value="active">กำลังเรียน</option>
-              <option value="inactive">หยุดเรียน</option>
+              <option value="active">Active</option>
+              <option value="inactive">Inactive</option>
             </Select>
           </Field>
-          <Field label="ชื่อผู้ปกครอง"><Input value={form.parent_name} onChange={set("parent_name")} /></Field>
-          <Field label="เบอร์ผู้ปกครอง"><Input value={form.parent_phone} onChange={set("parent_phone")} inputMode="tel" /></Field>
-          <Field label="รูปถ่าย" className="sm:col-span-2">
+          <Field label="Parent name"><Input value={form.parent_name} onChange={set("parent_name")} /></Field>
+          <Field label="Parent phone"><Input value={form.parent_phone} onChange={set("parent_phone")} inputMode="tel" /></Field>
+          <Field label="Photo" className="sm:col-span-2">
             <Input type="file" accept="image/*" onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} />
           </Field>
-          <Field label="หมายเหตุ" className="sm:col-span-2"><Textarea value={form.note} onChange={set("note")} /></Field>
+          <Field label="Note" className="sm:col-span-2"><Textarea value={form.note} onChange={set("note")} /></Field>
           {error && <p className="text-sm text-destructive sm:col-span-2">{error}</p>}
           <div className="flex justify-end gap-2 sm:col-span-2">
-            <Button type="button" variant="outline" onClick={onClose}>ยกเลิก</Button>
+            <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
             <Button type="submit" disabled={busy}>{busy ? "กำลังบันทึก…" : "บันทึก"}</Button>
           </div>
         </form>
@@ -215,7 +215,7 @@ function CardDialog({ student, onClose, onChanged }: { student: Student; onClose
         {error && <p className="text-sm text-destructive">{error}</p>}
         <div className="flex flex-wrap justify-end gap-2 pt-2">
           <Button variant="outline" onClick={issue} disabled={busy}>{student.active_card ? "ออกบัตรใหม่ (บัตรหาย)" : "ออกบัตร"}</Button>
-          <Button disabled={!student.active_card} onClick={() => navigate(`/cards/print?ids=${student.id}`)}><Printer className="h-4 w-4" />พิมพ์</Button>
+          <Button disabled={!student.active_card} onClick={() => navigate(`/cards/print?ids=${student.id}`)}><Printer className="h-4 w-4" />Print</Button>
         </div>
       </DialogContent>
     </Dialog>

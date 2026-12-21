@@ -120,7 +120,17 @@ class StudentOut(BaseModel):
 
 # ---------- attendance ----------
 class ScanIn(BaseModel):
-    qr_token: str = Field(min_length=1)
+    """Either the card's QR token, or a student picked by id / typed student code (check-in without a card)."""
+    qr_token: str | None = None
+    student_id: int | None = None
+    student_code: str | None = None
+
+    @model_validator(mode="after")
+    def one_of(self) -> "ScanIn":
+        given = [v for v in (self.qr_token, self.student_id, self.student_code) if v not in (None, "")]
+        if len(given) != 1:
+            raise ValueError("ระบุบัตร หรือ นักเรียน อย่างใดอย่างหนึ่ง")
+        return self
 
 
 class AttendanceOut(BaseModel):
@@ -178,7 +188,7 @@ class ManualAttendanceIn(BaseModel):
 
 
 class AttendanceEditIn(BaseModel):
-    reason: str
+    reason: str = ""  # optional
     status: Literal["present", "leave", "absent"] | None = None
     check_in_at: datetime | None = None
     check_out_at: datetime | None = None
@@ -191,11 +201,8 @@ class AttendanceEditIn(BaseModel):
 
     @field_validator("reason")
     @classmethod
-    def reason_required(cls, v: str) -> str:
-        v = v.strip()
-        if not v:
-            raise ValueError("ต้องระบุเหตุผลในการแก้ไข")
-        return v
+    def strip_reason(cls, v: str) -> str:
+        return v.strip()
 
 
 class AttendanceEditOut(BaseModel):
@@ -340,7 +347,7 @@ class EnrollmentOut(BaseModel):
 class QuotaAdjustIn(BaseModel):
     delta: Decimal = Field(description="positive adds quota, negative removes")
     kind: Literal["adjust", "refund"] = "adjust"
-    note: str
+    note: str = ""  # optional
     amount: Decimal | None = Field(default=None, gt=0, description="money returned (refund only)")
 
     @model_validator(mode="after")
@@ -353,11 +360,8 @@ class QuotaAdjustIn(BaseModel):
 
     @field_validator("note")
     @classmethod
-    def note_required(cls, v: str) -> str:
-        v = v.strip()
-        if not v:
-            raise ValueError("ต้องระบุเหตุผล")
-        return v
+    def strip_note(cls, v: str) -> str:
+        return v.strip()
 
 
 class LedgerOut(BaseModel):
@@ -630,15 +634,12 @@ class PayAdjustmentIn(BaseModel):
 
 
 class VoidIn(BaseModel):
-    reason: str
+    reason: str = ""  # optional
 
     @field_validator("reason")
     @classmethod
-    def reason_required(cls, v: str) -> str:
-        v = v.strip()
-        if not v:
-            raise ValueError("ต้องระบุเหตุผล")
-        return v
+    def strip_reason(cls, v: str) -> str:
+        return v.strip()
 
 
 class PayAdjustmentOut(BaseModel):
@@ -752,6 +753,61 @@ class OutstandingOut(BaseModel):
     outstanding: float  # still to pay on packages
     uncovered_value: float  # value of classes already taken but not paid
     packages: list[EnrollmentOut]
+
+
+
+# ---------- reports: simple tables ----------
+class CourseRevenueRow(BaseModel):
+    course: str
+    students: int = 0  # distinct students who checked in
+    checkins: int = 0
+    sessions: int = 0  # paid teaching lines (sessions + private lessons)
+    hours: float = 0  # hours taught (paid lines)
+    earned: float = 0  # value of classes taken
+    teacher_pay: float = 0
+    net: float = 0  # earned - teacher pay
+
+
+class CourseRevenueOut(BaseModel):
+    start: date
+    end: date
+    rows: list[CourseRevenueRow]
+    total: CourseRevenueRow
+
+
+class CheckinRow(BaseModel):
+    attendance_id: int
+    date: date
+    student_id: int
+    student_code: str
+    nickname: str
+    course_name: str
+    kind: Literal["package", "visit"]
+    teacher_name: str | None
+    hours: float | None  # billable hours of the visit
+    units: float  # package units used (1 session or N hours); 0 for pay-per-visit
+    unit: Literal["session", "hour"] | None
+    amount: float  # earned: units x unit price, or the visit fee
+    pay_state: Literal["paid", "partial", "unpaid"]
+
+
+class CheckinReportOut(BaseModel):
+    start: date
+    end: date
+    rows: list[CheckinRow]
+    total: float
+    unpaid_total: float
+
+
+
+class ThemeOut(BaseModel):
+    primary: str
+    mode: Literal["light", "dark"]
+
+
+class ThemeIn(BaseModel):
+    primary: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
+    mode: Literal["light", "dark"] = "light"
 
 
 ScanOut.model_rebuild()
