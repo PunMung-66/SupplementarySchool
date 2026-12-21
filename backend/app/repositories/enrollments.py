@@ -21,6 +21,11 @@ class EnrollmentRepository(BaseRepository[Enrollment]):
             return {}
         return {e.id: e for e in self.session.exec(select(Enrollment).where(col(Enrollment.id).in_(ids))).all()}
 
+    def by_classes(self, class_ids: set[int]) -> list[Enrollment]:
+        if not class_ids:
+            return []
+        return list(self.session.exec(select(Enrollment).where(col(Enrollment.class_id).in_(class_ids))).all())
+
     def all(self) -> list[Enrollment]:
         return list(self.session.exec(select(Enrollment)).all())
 

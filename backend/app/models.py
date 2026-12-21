@@ -1,8 +1,8 @@
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 from enum import Enum
 
-from sqlalchemy import Column, Index, Numeric
+from sqlalchemy import Column, Index, Numeric, UniqueConstraint
 from sqlmodel import Field, SQLModel
 
 from .timeutil import utcnow
@@ -38,7 +38,7 @@ class StaffUser(SQLModel, table=True):
     password_hash: str = Field(max_length=255)
     display_name: str = Field(max_length=128)
     role: str = Field(max_length=16)  # Role
-    teacher_id: int | None = Field(default=None)  # FK to teachers in a later phase
+    teacher_id: int | None = Field(default=None, foreign_key="teachers.id")  # set for role=teacher
     is_active: bool = Field(default=True)
     created_at: datetime = Field(default_factory=utcnow)
 
@@ -92,9 +92,8 @@ class Attendance(SQLModel, table=True):
     fee: Decimal | None = Field(
         default=None, sa_column=Column(Numeric(10, 2), nullable=True)
     )
-    # later phases (no FK tables yet)
-    session_id: int | None = Field(default=None)
-    teacher_id: int | None = Field(default=None)
+    session_id: int | None = Field(default=None, foreign_key="class_sessions.id")
+    teacher_id: int | None = Field(default=None, foreign_key="teachers.id")
     enrollment_id: int | None = Field(default=None, foreign_key="enrollments.id")
     makeup_for_id: int | None = Field(default=None, foreign_key="attendance.id")
     note: str | None = Field(default=None)
@@ -155,7 +154,7 @@ class Enrollment(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     student_id: int = Field(foreign_key="students.id", index=True)
     course_id: int = Field(foreign_key="courses.id", index=True)
-    class_id: int | None = Field(default=None)  # later phase (timetable)
+    class_id: int | None = Field(default=None, foreign_key="classes.id")  # regular class of this package
     quota_total: Decimal = Field(sa_column=Column(Numeric(8, 2), nullable=False))
     price_paid: Decimal = Field(sa_column=Column(Numeric(10, 2), nullable=False))
     purchased_at: datetime = Field(default_factory=utcnow)
@@ -178,4 +177,72 @@ class QuotaLedger(SQLModel, table=True):
     attendance_id: int | None = Field(default=None, foreign_key="attendance.id", index=True)
     note: str | None = Field(default=None)
     created_by: int = Field(foreign_key="staff_users.id")
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+# ======================= Phase 3: schedule / timetable =======================
+class PayType(str, Enum):
+    hour = "hour"
+    session = "session"
+
+
+class SessionStatus(str, Enum):
+    normal = "normal"
+    cancelled = "cancelled"
+
+
+class Teacher(SQLModel, table=True):
+    __tablename__ = "teachers"
+
+    id: int | None = Field(default=None, primary_key=True)
+    name: str = Field(max_length=128)
+    phone: str | None = Field(default=None, max_length=32)
+    pay_type: str = Field(max_length=16)  # PayType
+    pay_rate: Decimal = Field(sa_column=Column(Numeric(10, 2), nullable=False))
+    is_active: bool = Field(default=True)
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class Room(SQLModel, table=True):
+    __tablename__ = "rooms"
+
+    id: int | None = Field(default=None, primary_key=True)
+    name: str = Field(max_length=64, unique=True)
+    capacity: int | None = Field(default=None)
+
+
+class SchoolClass(SQLModel, table=True):
+    """A recurring weekly class. weekday: 0=Monday .. 6=Sunday (Python convention)."""
+
+    __tablename__ = "classes"
+
+    id: int | None = Field(default=None, primary_key=True)
+    name: str | None = Field(default=None, max_length=128)  # optional label, default = course name
+    course_id: int = Field(foreign_key="courses.id", index=True)
+    teacher_id: int = Field(foreign_key="teachers.id", index=True)
+    room_id: int | None = Field(default=None, foreign_key="rooms.id")
+    weekday: int
+    start_time: time
+    end_time: time
+    start_date: date
+    end_date: date | None = Field(default=None)
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class ClassSession(SQLModel, table=True):
+    """One concrete lesson on a date. class_id is null for one-off / make-up sessions."""
+
+    __tablename__ = "class_sessions"
+    __table_args__ = (UniqueConstraint("class_id", "session_date", name="uq_class_sessions_class_date"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    class_id: int | None = Field(default=None, foreign_key="classes.id")
+    teacher_id: int = Field(foreign_key="teachers.id", index=True)
+    room_id: int | None = Field(default=None, foreign_key="rooms.id")
+    session_date: date = Field(index=True)
+    start_time: time
+    end_time: time
+    status: str = Field(default=SessionStatus.normal.value, max_length=16)
+    title: str | None = Field(default=None, max_length=128)  # for one-off sessions
+    note: str | None = Field(default=None)
     created_at: datetime = Field(default_factory=utcnow)

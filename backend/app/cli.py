@@ -29,6 +29,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--name", default="Admin")
     c.add_argument("--password", help="omit to be prompted")
     sub.add_parser("forgotten-checkouts", help="list records flagged 'ลืมสแกนออก'")
+    sub.add_parser("seed-demo", help="optional demo data: teachers หมวย, Ben, OTWO, โอม")
     args = p.parse_args(argv)
 
     with Session(get_engine()) as s:
@@ -39,6 +40,11 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
             AuthService(UserRepository(s)).ensure_admin(args.username, args.name, pw)
             print(f"admin '{args.username}' ready")
+        elif args.cmd == "seed-demo":
+            from .repositories.schedule import RoomRepository, TeacherRepository
+            from .services.schedule import ResourceService
+            for t in ResourceService(TeacherRepository(s), RoomRepository(s)).seed_demo_teachers(utcnow()):
+                print("teacher", t.id, t.name)
         else:
             quota = QuotaService(EnrollmentRepository(s), CourseRepository(s), StudentRepository(s))
             svc = AttendanceService(AttendanceRepository(s), StudentRepository(s), CardRepository(s), quota)

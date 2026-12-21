@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Annotated, Literal
 
@@ -30,6 +30,7 @@ class UserOut(BaseModel):
     display_name: str
     role: str
     is_active: bool
+    teacher_id: int | None = None
 
 
 class LoginOut(BaseModel):
@@ -42,6 +43,7 @@ class UserCreate(BaseModel):
     password: str = Field(min_length=6)
     display_name: str = Field(min_length=1)
     role: Literal["admin", "staff", "teacher"] = "staff"
+    teacher_id: int | None = None  # required when role = teacher
 
 
 class UserUpdate(BaseModel):
@@ -49,6 +51,7 @@ class UserUpdate(BaseModel):
     password: str | None = Field(default=None, min_length=6)
     role: Literal["admin", "staff", "teacher"] | None = None
     is_active: bool | None = None
+    teacher_id: int | None = None
 
 
 # ---------- students ----------
@@ -288,6 +291,12 @@ class EnrollmentCreate(BaseModel):
     quota_total: Decimal | None = Field(default=None, gt=0)  # default: course quota
     purchased_at: datetime | None = None  # naive = Bangkok; default now
     note: str | None = None
+    class_id: int | None = None
+
+
+class EnrollmentUpdate(BaseModel):
+    class_id: int | None = None
+    note: str | None = None
 
 
 class EnrollmentOut(BaseModel):
@@ -300,7 +309,9 @@ class EnrollmentOut(BaseModel):
     purchased_at: UTCDateTime
     expires_at: UTCDateTime | None
     note: str | None
+    class_id: int | None = None
     # computed
+    class_label: str | None = None
     course_name: str = ""
     subject: str | None = None
     quota_unit: str = "session"
@@ -345,6 +356,162 @@ class LedgerOut(BaseModel):
     created_at: UTCDateTime
     attend_date: date | None = None
     balance: float = 0
+
+
+
+
+# ---------- phase 3: schedule ----------
+HHMM = Annotated[time, PlainSerializer(lambda t: t.strftime("%H:%M"), return_type=str)]
+
+
+class TeacherIn(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+    phone: str | None = None
+    pay_type: Literal["hour", "session"] = "hour"
+    pay_rate: Decimal = Field(default=Decimal(0), ge=0)
+    is_active: bool = True
+
+
+class TeacherUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    phone: str | None = None
+    pay_type: Literal["hour", "session"] | None = None
+    pay_rate: Decimal | None = Field(default=None, ge=0)
+    is_active: bool | None = None
+
+
+class TeacherOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    name: str
+    phone: str | None
+    pay_type: str
+    pay_rate: Money
+    is_active: bool
+
+
+class RoomIn(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    capacity: int | None = Field(default=None, gt=0)
+
+
+class RoomOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    name: str
+    capacity: int | None
+
+
+class ClassIn(BaseModel):
+    name: str | None = None
+    course_id: int
+    teacher_id: int
+    room_id: int | None = None
+    weekday: int = Field(ge=0, le=6, description="0=Monday .. 6=Sunday")
+    start_time: time
+    end_time: time
+    start_date: date
+    end_date: date | None = None
+
+
+class ClassUpdate(BaseModel):
+    name: str | None = None
+    teacher_id: int | None = None
+    room_id: int | None = None
+    weekday: int | None = Field(default=None, ge=0, le=6)
+    start_time: time | None = None
+    end_time: time | None = None
+    start_date: date | None = None
+    end_date: date | None = None
+
+
+class ClassOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    name: str | None
+    course_id: int
+    teacher_id: int
+    room_id: int | None
+    weekday: int
+    start_time: HHMM
+    end_time: HHMM
+    start_date: date
+    end_date: date | None
+    label: str = ""
+    course_name: str = ""
+    teacher_name: str = ""
+    room_name: str | None = None
+    student_count: int = 0
+
+
+class SessionIn(BaseModel):
+    """One-off / make-up session (class_id optional)."""
+    class_id: int | None = None
+    title: str | None = None
+    teacher_id: int
+    room_id: int | None = None
+    session_date: date
+    start_time: time
+    end_time: time
+    note: str | None = None
+
+
+class SessionUpdate(BaseModel):
+    teacher_id: int | None = None
+    room_id: int | None = None
+    session_date: date | None = None
+    start_time: time | None = None
+    end_time: time | None = None
+    status: Literal["normal", "cancelled"] | None = None
+    title: str | None = None
+    note: str | None = None
+
+
+class SessionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    class_id: int | None
+    teacher_id: int
+    room_id: int | None
+    session_date: date
+    start_time: HHMM
+    end_time: HHMM
+    status: str
+    title: str | None
+    note: str | None
+    label: str = ""
+    course_name: str | None = None
+    teacher_name: str = ""
+    room_name: str | None = None
+    conflicts: list[str] = []
+
+
+class GenerateIn(BaseModel):
+    start: date
+    end: date
+
+
+class GenerateOut(BaseModel):
+    created: int
+
+
+class ExpectedStudent(BaseModel):
+    student_id: int
+    student_code: str
+    nickname: str
+    expected: bool  # enrolled in this class (False = walk-in linked to the session)
+    status: Literal["present", "leave", "absent", "not_yet", "missing"]
+    attendance_id: int | None = None
+    check_in_at: UTCDateTime | None = None
+    check_out_at: UTCDateTime | None = None
+
+
+class SessionRosterOut(BaseModel):
+    session: SessionOut
+    students: list[ExpectedStudent]
+    expected_count: int
+    present_count: int
+    missing_count: int
 
 
 ScanOut.model_rebuild()

@@ -18,8 +18,9 @@ from ..errors import Invalid, NotFound
 from ..models import Attendance, AttendanceStatus, Course, Enrollment, LedgerReason, QuotaLedger, QuotaUnit
 from ..repositories.courses import CourseRepository
 from ..repositories.enrollments import EnrollmentRepository
+from ..repositories.schedule import ClassRepository
 from ..repositories.students import StudentRepository
-from ..schemas import EnrollmentCreate, EnrollmentOut, LedgerOut, QuotaAdjustIn
+from ..schemas import EnrollmentCreate, EnrollmentOut, EnrollmentUpdate, LedgerOut, QuotaAdjustIn
 from ..timeutil import local_date, local_tz, to_utc
 
 LOW_THRESHOLD = Decimal(2)
@@ -60,10 +61,12 @@ def _num(d: Decimal) -> float:
 
 
 class QuotaService:
-    def __init__(self, enrollments: EnrollmentRepository, courses: CourseRepository, students: StudentRepository):
+    def __init__(self, enrollments: EnrollmentRepository, courses: CourseRepository, students: StudentRepository,
+                 classes: ClassRepository | None = None):
         self.enrollments = enrollments
         self.courses = courses
         self.students = students
+        self.classes = classes
 
     # ---------- reading ----------
     def get(self, enrollment_id: int) -> Enrollment:
@@ -76,6 +79,7 @@ class QuotaService:
         courses = self.courses.by_ids({e.course_id for e in items})
         remaining = self.enrollments.remaining_for({e.id for e in items})
         students = self.students.by_ids({e.student_id for e in items})
+        classes = self.classes.by_ids({e.class_id for e in items if e.class_id}) if self.classes else {}
         out = []
         for e in items:
             c, rem = courses[e.course_id], remaining.get(e.id, ZERO)
@@ -85,6 +89,8 @@ class QuotaService:
             o.status = status_of(e, rem, now)
             if s := students.get(e.student_id):
                 o.student_code, o.student_nickname = s.student_code, s.nickname
+            if cls := classes.get(e.class_id):
+                o.class_label = f"{cls.name or c.name} ({['จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส', 'อา'][cls.weekday]} {cls.start_time:%H:%M})"
             out.append(o)
         return out
 
@@ -148,6 +154,7 @@ class QuotaService:
             raise NotFound("ไม่พบคอร์ส")
         if not course.is_active:
             raise Invalid("คอร์สนี้ปิดการขายแล้ว")
+        self._check_class(data.class_id)
         purchased = to_utc(data.purchased_at) if data.purchased_at else now
         expires = None
         if course.valid_days:
@@ -157,7 +164,8 @@ class QuotaService:
         enr = Enrollment(
             student_id=student_id, course_id=course.id, quota_total=quota,
             price_paid=data.price_paid if data.price_paid is not None else course.price,
-            purchased_at=purchased, expires_at=expires, note=data.note, created_by=user_id, created_at=now,
+            purchased_at=purchased, expires_at=expires, note=data.note, class_id=data.class_id,
+            created_by=user_id, created_at=now,
         )
         self.enrollments.add(enr)
         self.enrollments.flush()
@@ -165,6 +173,21 @@ class QuotaService:
             enrollment_id=enr.id, delta=quota, reason=LedgerReason.purchase.value,
             note=f"ซื้อแพ็กเกจ {course.name}", created_by=user_id, created_at=now,
         ))
+        return self.enrollments.save(enr)
+
+    def _check_class(self, class_id: int | None) -> None:
+        if class_id is not None and (self.classes is None or self.classes.get(class_id) is None):
+            raise NotFound("ไม่พบคลาส")
+
+    def update(self, enrollment_id: int, data: EnrollmentUpdate) -> Enrollment:
+        """Assign the package to a regular class (used for the timetable roster) or edit its note."""
+        enr = self.get(enrollment_id)
+        values = data.model_dump(exclude_unset=True)
+        if "class_id" in values:
+            self._check_class(values["class_id"])
+            enr.class_id = values["class_id"]
+        if "note" in values:
+            enr.note = (values["note"] or "").strip() or None
         return self.enrollments.save(enr)
 
     def adjust(self, enrollment_id: int, data: QuotaAdjustIn, user_id: int, now: datetime) -> Enrollment:

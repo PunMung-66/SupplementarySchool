@@ -5,13 +5,13 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import settings
-from .controllers import attendance, auth, courses, dashboard, students
+from .controllers import attendance, auth, courses, dashboard, schedule, students
 from .errors import DomainError
 
 
 def create_app() -> FastAPI:
     app = FastAPI(title="KM Attendance", version="0.1.0")
-    for r in (auth.router, students.router, courses.router, attendance.router, dashboard.router):
+    for r in (auth.router, students.router, courses.router, schedule.router, attendance.router, dashboard.router):
         app.include_router(r)
 
     @app.exception_handler(DomainError)

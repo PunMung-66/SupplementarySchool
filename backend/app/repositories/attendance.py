@@ -23,6 +23,17 @@ class AttendanceRepository(BaseRepository[Attendance]):
             .order_by(Attendance.id)
         ).all())
 
+    def on_date(self, day: date) -> list[Attendance]:
+        return list(self.session.exec(select(Attendance).where(Attendance.attend_date == day)).all())
+
+    def session_ids_for_student(self, student_id: int, start: date, end: date) -> set[int]:
+        return set(self.session.exec(
+            select(Attendance.session_id).where(
+                Attendance.student_id == student_id, col(Attendance.session_id).is_not(None),
+                Attendance.attend_date >= start, Attendance.attend_date <= end,
+            )
+        ).all())
+
     def makeup_of(self, leave_id: int) -> Attendance | None:
         return self.session.exec(select(Attendance).where(Attendance.makeup_for_id == leave_id)).first()
 

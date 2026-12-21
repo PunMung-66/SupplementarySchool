@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 
 from ..deps import CourseServiceDep, NowDep, QuotaServiceDep, StaffDep
-from ..schemas import CourseIn, CourseOut, CourseUpdate, EnrollmentCreate, EnrollmentOut, LedgerOut, QuotaAdjustIn
+from ..schemas import CourseIn, CourseOut, CourseUpdate, EnrollmentCreate, EnrollmentOut, EnrollmentUpdate, LedgerOut, QuotaAdjustIn
 
 router = APIRouter(prefix="/api", tags=["courses & packages"])
 
@@ -40,6 +40,12 @@ def package_alerts(_: StaffDep, svc: QuotaServiceDep, now: NowDep):
 @router.get("/enrollments/{enrollment_id}", response_model=EnrollmentOut)
 def get_package(enrollment_id: int, _: StaffDep, svc: QuotaServiceDep, now: NowDep):
     return svc.describe([svc.get(enrollment_id)], now)[0]
+
+
+@router.patch("/enrollments/{enrollment_id}", response_model=EnrollmentOut)
+def update_package(enrollment_id: int, data: EnrollmentUpdate, _: StaffDep, svc: QuotaServiceDep, now: NowDep):
+    """Assign the package to a regular class (or clear it) / edit the note."""
+    return svc.describe([svc.update(enrollment_id, data)], now)[0]
 
 
 @router.post("/enrollments/{enrollment_id}/adjust", response_model=EnrollmentOut)

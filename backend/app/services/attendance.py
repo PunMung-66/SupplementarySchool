@@ -11,7 +11,8 @@ from ..repositories.cards import CardRepository
 from ..repositories.students import StudentRepository
 from ..schemas import AttendanceEditIn, AttendanceEditOut, AttendanceOut, EnrollmentOut, ManualAttendanceIn
 from .quota import QuotaService
-from ..timeutil import iso_utc, local_date, to_utc
+from .schedule import ScheduleService
+from ..timeutil import iso_utc, local_date, to_local, to_utc
 
 EDITABLE = ("status", "check_in_at", "check_out_at", "billable_hours", "note", "enrollment_id", "fee", "makeup_for_id")
 
@@ -64,11 +65,36 @@ def _validate_times(status: str, check_in: datetime | None, check_out: datetime 
 
 class AttendanceService:
     def __init__(self, attendance: AttendanceRepository, students: StudentRepository, cards: CardRepository,
-                 quota: QuotaService):
+                 quota: QuotaService, schedule: ScheduleService | None = None):
         self.attendance = attendance
         self.students = students
         self.cards = cards
         self.quota = quota
+        self.schedule = schedule
+
+    def _link(self, rec: Attendance) -> None:
+        if self.schedule is not None:
+            self.schedule.link(rec)
+
+    def _choose_package(self, student_id: int, day: date, now: datetime, exclude: set[int] = frozenset()):
+        """Usable package for this visit. Prefers a package whose class has a session today
+        (closest to the current time, not-yet-finished first); else the soonest-expiring one."""
+        usable = self.quota.usable(student_id, day, exclude)
+        if not usable or self.schedule is None:
+            return usable[0] if usable else None
+        local_now = to_local(now)
+        minutes_now = local_now.hour * 60 + local_now.minute
+        best = None
+        for e in usable:
+            s = self.schedule.session_for(e.class_id, day)
+            if s is None:
+                continue
+            start = s.start_time.hour * 60 + s.start_time.minute
+            end = s.end_time.hour * 60 + s.end_time.minute
+            key = (minutes_now >= end, abs(minutes_now - start))
+            if best is None or key < best[0]:
+                best = (key, e)
+        return best[1] if best else usable[0]
 
     # ---------- output helpers ----------
     def to_out(self, rec: Attendance, now: datetime, student: Student | None = None, edited: bool | None = None,
@@ -138,6 +164,7 @@ class AttendanceService:
             method=AttendanceMethod.qr.value, check_in_at=now, enrollment_id=enrollment_id,
             created_by=user_id, created_at=now,
         )
+        self._link(rec)
         self.attendance.add(rec)
         self.attendance.flush()
         self.quota.sync_attendance(rec, user_id, now)
@@ -160,7 +187,7 @@ class AttendanceService:
         present = [r for r in records if r.status == AttendanceStatus.present.value and r.check_in_at]
 
         if not records:
-            pkg = self.quota.pick(student.id, today)
+            pkg = self._choose_package(student.id, today, now)
             return "check_in", hello, student, self._check_in(student, today, user_id, now, pkg.id if pkg else None)
 
         if not present:
@@ -171,6 +198,7 @@ class AttendanceService:
             self._log(rec, "check_in_at", rec.check_in_at, now, reason, user_id, now)
             rec.status = AttendanceStatus.present.value
             rec.check_in_at = now
+            self._link(rec)
             self.quota.sync_attendance(rec, user_id, now)
             return "check_in", hello, student, self.attendance.save(rec)
 
@@ -189,7 +217,7 @@ class AttendanceService:
             return "duplicate", "สแกนซ้ำ ระบบบันทึกไว้แล้ว", student, last
         # another class today with a different package? -> new check-in for it
         used = {r.enrollment_id for r in records if r.enrollment_id is not None}
-        if used and (pkg := self.quota.pick(student.id, today, exclude=used)):
+        if used and (pkg := self._choose_package(student.id, today, now, exclude=used)):
             return "check_in", f"{hello} (คอร์สถัดไป)", student, self._check_in(student, today, user_id, now, pkg.id)
         return "already_checked_out", f"{student.nickname} สแกนออกไปแล้ววันนี้", student, last
 
@@ -232,7 +260,8 @@ class AttendanceService:
             enrollment_id = leave.enrollment_id
         else:
             used = {r.enrollment_id for r in self.attendance.day_records(student.id, data.attend_date) if r.enrollment_id}
-            pkg = self.quota.pick(student.id, data.attend_date, exclude=used)
+            at = to_utc(data.check_in_at) if data.check_in_at else now
+            pkg = self._choose_package(student.id, data.attend_date, at, exclude=used)
             enrollment_id = pkg.id if pkg else None
         self._check_day_conflict(student.id, data.attend_date, enrollment_id)
 
@@ -249,6 +278,7 @@ class AttendanceService:
             enrollment_id=enrollment_id, makeup_for_id=leave.id if leave else None,
             created_by=user_id, created_at=now,
         )
+        self._link(rec)
         self.attendance.add(rec)
         self.attendance.flush()
         self.quota.sync_attendance(rec, user_id, now)
@@ -297,6 +327,8 @@ class AttendanceService:
         for f in changed:
             self._log(rec, f, getattr(rec, f), new[f], data.reason, user_id, now)
             setattr(rec, f, new[f])
+        if "enrollment_id" in changed:
+            self._link(rec)
         self.quota.sync_attendance(rec, user_id, now, note=f"แก้ไขการเช็คชื่อ: {data.reason}")
         return self.attendance.save(rec)
 
