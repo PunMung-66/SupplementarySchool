@@ -1,7 +1,7 @@
 import type { Student } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-export const SCHOOL_NAME = "โรงเรียนกวดวิชาครูหมวย";
+export const SCHOOL_NAME = "รร.สอนพิเศษครูหมวย";
 
 /** Credit-card sized (85.6 × 54 mm) student card rendered in HTML so Thai text shapes correctly. */
 export function StudentCardView({ student, className }: { student: Student; className?: string }) {
@@ -12,7 +12,7 @@ export function StudentCardView({ student, className }: { student: Student; clas
       style={{ width: "85.6mm", height: "54mm", printColorAdjust: "exact", WebkitPrintColorAdjust: "exact" }}
     >
       <div className="flex items-center gap-[2mm] bg-primary px-[3mm] py-[1.6mm] text-white" style={{ borderBottom: "0.8mm solid #ec4899" }}>
-        <div className="flex h-[8mm] w-[8mm] items-center justify-center rounded-full bg-white text-[2mm] font-bold text-primary">LOGO</div>
+        <img src="/logo.png" alt="logo" className="h-[8mm] w-[8mm] rounded-full" />
         <div className="leading-tight">
           <div className="text-[3.4mm] font-bold">{SCHOOL_NAME}</div>
           <div className="text-[2.1mm] text-blue-100">บัตรประจำตัวนักเรียน · STUDENT CARD</div>

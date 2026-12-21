@@ -18,10 +18,10 @@ class Settings(BaseSettings):
     jwt_expire_minutes: int = 720
     cookie_secure: bool = False
     student_code_prefix: str = "KM-"
-    school_name: str = "โรงเรียนกวดวิชาครูหมวย"
+    school_name: str = "รร.สอนพิเศษครูหมวย"
     card_font_path: str = ""
     card_font_bold_path: str = ""
-    card_logo_path: str = ""
+    card_logo_path: str = str(BACKEND_DIR / "assets" / "logo.png")
     frontend_dist: Path = BACKEND_DIR.parent / "frontend" / "dist"
 
     @property
