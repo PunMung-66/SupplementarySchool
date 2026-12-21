@@ -3,9 +3,9 @@ import { Link, useParams } from "react-router-dom";
 import { ArrowLeft, History, Plus, SlidersHorizontal } from "lucide-react";
 import {
   api, fmtQuota, LEDGER_REASON, STATUS_LABEL, UNIT_LABEL,
-  type Course, type Enrollment, type LedgerRow, type Student, type StudentMonth,
+  type Course, type Enrollment, type SchoolClass, type LedgerRow, type Student, type StudentMonth,
 } from "@/lib/api";
-import { fmtThaiDate, fmtTime, hoursLabel, THAI_MONTHS, todayBkk } from "@/lib/time";
+import { fmtThaiDate, fmtTime, hoursLabel, THAI_MONTHS, todayBkk, WEEKDAYS_MON } from "@/lib/time";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, Input, Select } from "@/components/ui/input";
@@ -79,6 +79,7 @@ export default function StudentDetailPage() {
                   <Td>
                     <div className="font-semibold">{p.course_name}</div>
                     <div className="text-xs text-muted-foreground">{p.subject ?? "ทุกวิชา"}{p.note ? ` · ${p.note}` : ""}</div>
+                    <ClassPicker pkg={p} onSaved={() => void load()} />
                   </Td>
                   <Td>{fmtDate(p.purchased_at)}</Td>
                   <Td>{lastValidDay(p.expires_at)}</Td>
@@ -138,8 +139,11 @@ function SellDialog({ studentId, onClose, onSaved }: { studentId: number; onClos
   const [price, setPrice] = useState("");
   const [quota, setQuota] = useState("");
   const [note, setNote] = useState("");
+  const [classId, setClassId] = useState("");
+  const [classes, setClasses] = useState<SchoolClass[]>([]);
   const [error, setError] = useState("");
   useEffect(() => { api<Course[]>("/api/courses?active_only=true").then(setCourses).catch(() => {}); }, []);
+  useEffect(() => { api<SchoolClass[]>("/api/classes").then(setClasses).catch(() => {}); }, []);
   const course = courses.find((c) => String(c.id) === courseId);
 
   function choose(id: string) {
@@ -147,6 +151,7 @@ function SellDialog({ studentId, onClose, onSaved }: { studentId: number; onClos
     const c = courses.find((x) => String(x.id) === id);
     setPrice(c ? String(c.price) : "");
     setQuota(c ? String(c.quota_amount) : "");
+    setClassId("");
   }
 
   async function submit(e: FormEvent) {
@@ -154,7 +159,7 @@ function SellDialog({ studentId, onClose, onSaved }: { studentId: number; onClos
     setError("");
     try {
       await api(`/api/students/${studentId}/enrollments`, {
-        method: "POST", json: { course_id: Number(courseId), price_paid: Number(price), quota_total: Number(quota), note: note || null },
+        method: "POST", json: { course_id: Number(courseId), price_paid: Number(price), quota_total: Number(quota), note: note || null, class_id: classId ? Number(classId) : null },
       });
       onSaved();
     } catch (err) {
@@ -186,6 +191,14 @@ function SellDialog({ studentId, onClose, onSaved }: { studentId: number; onClos
             </>
           )}
           <Field label="หมายเหตุ"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="เช่น โปรโมชัน, ชำระโอน" /></Field>
+          <Field label="เรียนคลาสประจำ (ไม่บังคับ)">
+            <Select value={classId} onChange={(e) => setClassId(e.target.value)}>
+              <option value="">- ไม่ระบุ -</option>
+              {classes.filter((c) => c.course_id === Number(courseId)).map((c) => (
+                <option key={c.id} value={c.id}>{c.label} · {WEEKDAYS_MON[c.weekday]} {c.start_time} · ครู{c.teacher_name}</option>
+              ))}
+            </Select>
+          </Field>
           {error && <p className="text-sm text-destructive">{error}</p>}
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" onClick={onClose}>ยกเลิก</Button>
@@ -272,5 +285,32 @@ function LedgerDialog({ pkg, onClose }: { pkg: Enrollment; onClose: () => void }
         </Table>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Inline select: which regular class this package attends (drives the timetable roster). */
+function ClassPicker({ pkg, onSaved }: { pkg: Enrollment; onSaved: () => void }) {
+  const [classes, setClasses] = useState<SchoolClass[] | null>(null);
+  const [editing, setEditing] = useState(false);
+  useEffect(() => { if (editing && !classes) api<SchoolClass[]>("/api/classes").then(setClasses).catch(() => setClasses([])); }, [editing, classes]);
+  async function choose(v: string) {
+    await api(`/api/enrollments/${pkg.id}`, { method: "PATCH", json: { class_id: v ? Number(v) : null } });
+    setEditing(false);
+    onSaved();
+  }
+  if (!editing) {
+    return (
+      <button type="button" className="text-xs text-primary hover:underline" onClick={() => setEditing(true)}>
+        {pkg.class_label ? `คลาส: ${pkg.class_label}` : "+ กำหนดคลาสประจำ"}
+      </button>
+    );
+  }
+  return (
+    <Select value={String(pkg.class_id ?? "")} onChange={(e) => void choose(e.target.value)} onBlur={() => setEditing(false)} autoFocus className="mt-1 h-8 text-xs">
+      <option value="">- ไม่ระบุคลาส -</option>
+      {(classes ?? []).filter((c) => c.course_id === pkg.course_id).map((c) => (
+        <option key={c.id} value={c.id}>{c.label} · {WEEKDAYS_MON[c.weekday]} {c.start_time} · ครู{c.teacher_name}</option>
+      ))}
+    </Select>
   );
 }

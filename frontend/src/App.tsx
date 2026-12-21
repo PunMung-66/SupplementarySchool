@@ -1,5 +1,5 @@
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
-import { BookOpen, CalendarDays, LogOut, QrCode, Users } from "lucide-react";
+import { BookOpen, CalendarClock, CalendarDays, CalendarRange, GraduationCap, LogOut, QrCode, Users } from "lucide-react";
 import { AuthProvider, useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -10,31 +10,35 @@ import DashboardPage from "@/pages/DashboardPage";
 import CardPrintPage from "@/pages/CardPrintPage";
 import CoursesPage from "@/pages/CoursesPage";
 import StudentDetailPage from "@/pages/StudentDetailPage";
+import SchedulePage from "@/pages/SchedulePage";
+import TeachersPage from "@/pages/TeachersPage";
+import TimetablePage from "@/pages/TimetablePage";
+import TodayPage from "@/pages/TodayPage";
 
 function Shell() {
   const { user, loading, logout } = useAuth();
   const location = useLocation();
   if (loading) return <div className="p-10 text-center text-muted-foreground">กำลังโหลด…</div>;
   if (!user) return <LoginPage />;
-  if (user.role === "teacher") {
-    return (
-      <div className="p-10 text-center">
-        บัญชีครูยังไม่เปิดใช้งานใน Phase 1 <Button variant="ghost" onClick={logout}>ออกจากระบบ</Button>
-      </div>
-    );
-  }
+  const isTeacher = user.role === "teacher";
   const printing = location.pathname.startsWith("/cards/print");
-  const nav = [
-    { to: "/scan", label: "สแกนเช็คชื่อ", icon: QrCode },
-    { to: "/dashboard", label: "แดชบอร์ด", icon: CalendarDays },
-    { to: "/students", label: "นักเรียน", icon: Users },
-    { to: "/courses", label: "คอร์ส", icon: BookOpen },
-  ];
+  // Teachers: read-only, their own timetable only (the API enforces this too)
+  const nav = isTeacher
+    ? [{ to: "/timetable", label: "ตารางสอนของฉัน", icon: CalendarRange }]
+    : [
+        { to: "/scan", label: "สแกนเช็คชื่อ", icon: QrCode },
+        { to: "/today", label: "คลาสวันนี้", icon: CalendarClock },
+        { to: "/dashboard", label: "แดชบอร์ด", icon: CalendarDays },
+        { to: "/schedule", label: "ตารางเรียน", icon: CalendarRange },
+        { to: "/students", label: "นักเรียน", icon: Users },
+        { to: "/courses", label: "คอร์ส", icon: BookOpen },
+        { to: "/teachers", label: "ครู / ห้อง", icon: GraduationCap },
+      ];
   return (
     <div className="min-h-screen">
       {!printing && (
         <header className="no-print sticky top-0 z-40 border-b border-border bg-white/90 backdrop-blur">
-          <div className="mx-auto flex max-w-7xl items-center gap-2 px-4 py-2">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-1 px-4 py-2">
             <span className="mr-4 font-bold text-primary">ครูหมวย · เช็คชื่อ</span>
             {nav.map(({ to, label, icon: Icon }) => (
               <NavLink key={to} to={to}
@@ -50,6 +54,12 @@ function Shell() {
         </header>
       )}
       <main className={cn(!printing && "mx-auto max-w-7xl p-4")}>
+        {isTeacher ? (
+          <Routes>
+            <Route path="/timetable" element={<TimetablePage />} />
+            <Route path="*" element={<Navigate to="/timetable" replace />} />
+          </Routes>
+        ) : (
         <Routes>
           <Route path="/scan" element={<ScanPage />} />
           <Route path="/dashboard" element={<DashboardPage />} />
@@ -57,8 +67,14 @@ function Shell() {
           <Route path="/students/:id" element={<StudentDetailPage />} />
           <Route path="/courses" element={<CoursesPage />} />
           <Route path="/cards/print" element={<CardPrintPage />} />
+          <Route path="/today" element={<TodayPage />} />
+          <Route path="/schedule" element={<SchedulePage />} />
+          <Route path="/teachers" element={<TeachersPage />} />
+          <Route path="/timetable" element={<TimetablePage />} />
+          <Route path="/timetable/:teacherId" element={<TimetablePage />} />
           <Route path="*" element={<Navigate to="/scan" replace />} />
         </Routes>
+        )}
       </main>
     </div>
   );

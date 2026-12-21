@@ -128,7 +128,7 @@ def test_conflict_warnings_teacher_and_room(client, teacher, room, make_class):
     make_class(t2["id"], start="18:00", end="19:00", name="วิทย์")             # touches 18:00 only -> fine for room
     by_label = {s["label"]: s for s in sessions(client, MON, MON)}
     assert any("ครูหมวย" in c and "อังกฤษ" in c for c in by_label["คณิต"]["conflicts"])
-    assert any("ห้อง ห้อง A" in c and "ไทย" in c for c in by_label["คณิต"]["conflicts"])
+    assert any(c.startswith("ห้อง A ถูกใช้") and "ไทย" in c for c in by_label["คณิต"]["conflicts"])
     assert by_label["วิทย์"]["conflicts"] == [] or all("ไทย" in c for c in by_label["วิทย์"]["conflicts"])
     # cancelling removes the warning
     client.patch(f"/api/schedule/sessions/{by_label['อังกฤษ']['id']}", json={"status": "cancelled"})
@@ -311,3 +311,12 @@ def test_unlinked_teacher_gets_403(app, make_user):
     make_user("lonely", "teacher")
     tc = _login(app, "lonely")
     assert tc.get("/api/schedule/sessions", params={"start": MON, "end": MON}).status_code == 403
+
+
+def test_teacher_can_read_own_profile(app, client, teacher):
+    t = teacher()
+    client.post("/api/users", json={"username": "ben", "password": "pass1234", "display_name": "Ben",
+                                    "role": "teacher", "teacher_id": t["id"]})
+    tc = _login(app, "ben", "pass1234")
+    me = tc.get("/api/auth/me").json()
+    assert me["role"] == "teacher" and me["teacher_id"] == t["id"]

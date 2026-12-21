@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Response
 
 from ..config import settings
-from ..deps import AdminDep, AuthServiceDep, StaffDep
+from ..deps import AdminDep, AuthServiceDep, TimetableUserDep
 from ..schemas import LoginIn, LoginOut, UserCreate, UserOut, UserUpdate
 from ..security import COOKIE_NAME, create_token
 
@@ -24,7 +24,7 @@ def logout(response: Response):
 
 
 @router.get("/auth/me", response_model=UserOut)
-def me(user: StaffDep):
+def me(user: TimetableUserDep):
     return user
 
 

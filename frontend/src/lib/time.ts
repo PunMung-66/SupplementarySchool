@@ -39,6 +39,21 @@ export function monthGrid(year: number, month: number): (string | null)[] {
   return cells;
 }
 
+/** 0=Monday .. 6=Sunday (same as the backend) */
+export const WEEKDAYS_MON = ["จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์", "อาทิตย์"];
+
+export function addDays(day: string, n: number): string {
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Monday of the week containing `day` (YYYY-MM-DD). */
+export function weekStart(day: string): string {
+  const wd = (new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7;
+  return addDays(day, -wd);
+}
+
 export function hoursLabel(h: number | null | undefined): string {
   if (h == null) return "-";
   return `${Number.isInteger(h) ? h : h.toFixed(1)} ชม.`;

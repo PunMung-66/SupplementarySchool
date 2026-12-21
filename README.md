@@ -1,4 +1,4 @@
-# ระบบเช็คชื่อ รร.สอนพิเศษครูหมวย · KM Attendance (Phase 1–2)
+# ระบบเช็คชื่อ รร.สอนพิเศษครูหมวย · KM Attendance (Phase 1–3)
 
 ระบบสำหรับเจ้าหน้าที่ (staff/admin) ของโรงเรียนกวดวิชา: จัดการนักเรียน, ออก/พิมพ์บัตรนักเรียนที่มี QR,
 สแกนเช็คชื่อเข้า-ออกด้วยกล้องหรือเครื่องสแกน USB, เช็คชื่อแบบแมนนวล, แก้ไขเวลาพร้อมประวัติ และแดชบอร์ดปฏิทิน
@@ -39,8 +39,9 @@ FastAPI dependencies (`app/deps.py`), so they can be unit-tested with real or fa
 ## Tables
 - Phase 1: `staff_users`, `students`, `student_cards`, `attendance`, `attendance_edits`
 - Phase 2: `courses`, `enrollments` (a package a student bought), `quota_ledger` (append-only quota movements)
+- Phase 3: `teachers`, `rooms`, `classes` (recurring weekly class), `class_sessions` (one lesson on one date)
 
-See `app/models.py`. `attendance.enrollment_id` / `makeup_for_id` are checked in the service layer (no DB FK, to avoid rebuilding the attendance table in SQLite).
+See `app/models.py`. All links are real foreign keys (migrations 0003/0004 rebuild the SQLite tables with `batch_alter_table`; existing rows are kept, see `test_upgrade_preserves_existing_rows`).
 
 ## Setup on Windows (dev)
 
@@ -101,6 +102,17 @@ npm run build
 - **Several classes a day:** one attendance row per student per day *per package*. After a student checks out, the next scan (outside the duplicate window) checks in again only if they have another usable package not used today; otherwise "สแกนออกไปแล้ว".
 - **Make-up (ชดเชย):** manual check-in can point to a leave record (`makeup_for_id`); it uses that leave's package and deducts normally. A leave can be made up once.
 - Scan result shows the package and remaining quota with warnings (low / used up / expired / no package). The dashboard lists packages that need attention.
+
+## Phase 3: timetable / ตารางเรียน ตารางสอน
+- **Classes** repeat weekly (`weekday` 0 = จันทร์ … 6 = อาทิตย์) from `start_date` to `end_date` (optional). **Sessions** are created from them for any date range when a page asks for it (`POST /api/schedule/generate`, also done automatically by the calendar and at scan time); this is idempotent (unique `class_id + session_date`).
+- Editing a class affects sessions not created yet. A single session can be cancelled or get another teacher / room / time (เช่น ครูลา มีคนสอนแทน). One-off and make-up sessions have no class.
+- **Conflicts** (same teacher or same room at overlapping times) are shown as warnings, not blocked. Cancelled sessions don't count.
+- **Who belongs to a class:** set the class on the student's package (sell dialog or "กำหนดคลาสประจำ" on the student page; `PATCH /api/enrollments/{id}`).
+- **Scan:** if the package's class has a (not cancelled) session that day, the attendance gets `session_id` + `teacher_id`; otherwise both stay empty. When a student has several usable packages, the one whose class is on today, nearest the current time, is used first.
+- **คลาสวันนี้** (`/today`): each session with expected students vs scans: มาแล้ว / ลา / ยังไม่มา / **ไม่มา** (red, after the session has ended); walk-ins linked to the session are shown as "นอกคลาส". Refreshes every 30 s.
+- **Teacher timetable** (`/timetable/:id`): weekly or monthly, prints A4 landscape (browser → Save as PDF).
+- **Teacher login:** a `teacher` user must be linked to a teacher (`POST /api/users` with `role: "teacher", teacher_id`). Teachers only see their own timetable; every other API returns 403.
+- Demo teachers (optional, not a migration): `python -m app.cli seed-demo` → หมวย, Ben, OTWO, โอม.
 
 ## Deploy on the home server with Tailscale
 

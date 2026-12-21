@@ -1,4 +1,4 @@
-import { fmtTime, hoursLabel, monthGrid, toLocalInput, todayBkk } from "./time";
+import { addDays, fmtTime, hoursLabel, monthGrid, toLocalInput, todayBkk, weekStart } from "./time";
 import { buildEditPayload } from "@/components/AttendanceDialogs";
 
 describe("time helpers (Asia/Bangkok)", () => {
@@ -41,5 +41,16 @@ describe("buildEditPayload packages", () => {
   });
   it("leaves package untouched when unchanged", () => {
     expect(buildEditPayload(rec, { ...base, enrollment: "5", fee: "" }, "r")).toEqual({ reason: "r" });
+  });
+});
+
+describe("week helpers", () => {
+  it("finds Monday of the week", () => {
+    expect(weekStart("2026-12-21")).toBe("2026-12-21"); // Monday
+    expect(weekStart("2026-12-27")).toBe("2026-12-21"); // Sunday
+    expect(weekStart("2027-01-01")).toBe("2026-12-28"); // across the year
+  });
+  it("adds days across month ends", () => {
+    expect(addDays("2026-12-30", 3)).toBe("2027-01-02");
   });
 });

@@ -1,5 +1,5 @@
 export type Role = "admin" | "staff" | "teacher";
-export interface User { id: number; username: string; display_name: string; role: Role; is_active: boolean }
+export interface User { id: number; username: string; display_name: string; role: Role; is_active: boolean; teacher_id: number | null }
 export interface Card { id: number; student_id: number; qr_token: string; issued_at: string; revoked_at: string | null; issued_by: number }
 export interface Student {
   id: number; student_code: string; nickname: string; first_name: string; last_name: string | null;
@@ -37,7 +37,7 @@ export interface Course {
 }
 export interface Enrollment {
   id: number; student_id: number; course_id: number; quota_total: number; price_paid: number;
-  purchased_at: string; expires_at: string | null; note: string | null;
+  purchased_at: string; expires_at: string | null; note: string | null; class_id: number | null; class_label: string | null;
   course_name: string; subject: string | null; quota_unit: QuotaUnit; remaining: number; used: number; status: PackageStatus;
   student_code: string | null; student_nickname: string | null;
 }
@@ -60,6 +60,32 @@ export function fmtQuota(n: number | null | undefined, unit: QuotaUnit | null | 
   if (n == null) return "-";
   return `${Number.isInteger(n) ? n : n.toFixed(1)} ${unit ? UNIT_LABEL[unit] : ""}`.trim();
 }
+
+export interface Teacher { id: number; name: string; phone: string | null; pay_type: "hour" | "session"; pay_rate: number; is_active: boolean }
+export interface Room { id: number; name: string; capacity: number | null }
+export interface SchoolClass {
+  id: number; name: string | null; course_id: number; teacher_id: number; room_id: number | null; weekday: number;
+  start_time: string; end_time: string; start_date: string; end_date: string | null;
+  label: string; course_name: string; teacher_name: string; room_name: string | null; student_count: number;
+}
+export interface ClassSession {
+  id: number; class_id: number | null; teacher_id: number; room_id: number | null; session_date: string;
+  start_time: string; end_time: string; status: "normal" | "cancelled"; title: string | null; note: string | null;
+  label: string; course_name: string | null; teacher_name: string; room_name: string | null; conflicts: string[];
+}
+export type RosterStatus = "present" | "leave" | "absent" | "not_yet" | "missing";
+export interface RosterStudent {
+  student_id: number; student_code: string; nickname: string; expected: boolean; status: RosterStatus;
+  attendance_id: number | null; check_in_at: string | null; check_out_at: string | null;
+}
+export interface SessionRoster { session: ClassSession; students: RosterStudent[]; expected_count: number; present_count: number; missing_count: number }
+export const ROSTER_LABEL: Record<RosterStatus, { label: string; variant: "success" | "warning" | "danger" | "muted" }> = {
+  present: { label: "มาแล้ว", variant: "success" },
+  leave: { label: "ลา", variant: "warning" },
+  absent: { label: "ขาด", variant: "danger" },
+  not_yet: { label: "ยังไม่มา", variant: "muted" },
+  missing: { label: "ไม่มา", variant: "danger" },
+};
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }

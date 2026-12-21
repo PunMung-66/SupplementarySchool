@@ -273,7 +273,7 @@ class ScheduleService:
                     if other.teacher_id == s.teacher_id:
                         o.conflicts.append(f"ครู{teachers[s.teacher_id].name}มีสอน “{label(other)}” {when} ซ้อนกัน")
                     if s.room_id is not None and other.room_id == s.room_id:
-                        o.conflicts.append(f"ห้อง {rooms[s.room_id].name} ถูกใช้โดย “{label(other)}” {when}")
+                        o.conflicts.append(f"{rooms[s.room_id].name} ถูกใช้โดย “{label(other)}” {when}")
             out.append(o)
         return out
 
