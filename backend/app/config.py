@@ -1,0 +1,32 @@
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="APP_", env_file=BACKEND_DIR / ".env", extra="ignore"
+    )
+
+    secret_key: str = "dev-secret-change-me"
+    database_url: str = f"sqlite:///{(BACKEND_DIR / 'data' / 'app.db').as_posix()}"
+    data_dir: Path = BACKEND_DIR / "data"
+    timezone: str = "Asia/Bangkok"
+    duplicate_scan_seconds: int = 60
+    jwt_expire_minutes: int = 720
+    cookie_secure: bool = False
+    student_code_prefix: str = "KM-"
+    school_name: str = "โรงเรียนกวดวิชาครูหมวย"
+    card_font_path: str = ""
+    card_font_bold_path: str = ""
+    card_logo_path: str = ""
+    frontend_dist: Path = BACKEND_DIR.parent / "frontend" / "dist"
+
+    @property
+    def photos_dir(self) -> Path:
+        return Path(self.data_dir) / "photos"
+
+
+settings = Settings()
