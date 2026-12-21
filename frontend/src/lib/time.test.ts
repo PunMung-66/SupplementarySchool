@@ -1,0 +1,34 @@
+import { fmtTime, hoursLabel, monthGrid, toLocalInput, todayBkk } from "./time";
+import { buildEditPayload } from "@/components/AttendanceDialogs";
+
+describe("time helpers (Asia/Bangkok)", () => {
+  it("formats UTC to Bangkok time", () => {
+    expect(fmtTime("2026-12-21T09:05:00Z")).toBe("16:05");
+    expect(fmtTime(null)).toBe("-");
+  });
+  it("crosses the date boundary", () => {
+    expect(toLocalInput("2026-12-20T23:30:00Z")).toBe("2026-12-21T06:30");
+    expect(todayBkk(new Date("2026-12-20T23:30:00Z"))).toBe("2026-12-21");
+  });
+  it("builds a month grid starting on Sunday", () => {
+    const g = monthGrid(2026, 12); // 1 Dec 2026 is a Tuesday
+    expect(g.slice(0, 3)).toEqual([null, null, "2026-12-01"]);
+    expect(g.filter(Boolean)).toHaveLength(31);
+  });
+  it("labels hours", () => {
+    expect(hoursLabel(1.5)).toBe("1.5 ชม.");
+    expect(hoursLabel(2)).toBe("2 ชม.");
+  });
+});
+
+describe("buildEditPayload", () => {
+  const rec = { status: "present" as const, check_in_at: "2026-12-20T09:00:00Z", check_out_at: "2026-12-20T11:00:00Z", billable_hours: 2, note: null };
+  it("sends only changed fields plus reason", () => {
+    const body = buildEditPayload(rec, { status: "present", check_in: "2026-12-20T16:00", check_out: "2026-12-20T17:30", hours: "2", note: "" }, "สแกนออกช้า");
+    expect(body).toEqual({ reason: "สแกนออกช้า", check_out_at: "2026-12-20T17:30" });
+  });
+  it("clears hours to null when emptied", () => {
+    const body = buildEditPayload(rec, { status: "present", check_in: "2026-12-20T16:00", check_out: "2026-12-20T18:00", hours: "", note: "x" }, "r");
+    expect(body).toEqual({ reason: "r", billable_hours: null, note: "x" });
+  });
+});

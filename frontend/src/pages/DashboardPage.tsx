@@ -1,0 +1,200 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ChevronLeft, ChevronRight, ClipboardEdit, Pencil, X } from "lucide-react";
+import { api, STATUS_LABEL, type Attendance, type DayDetail, type MonthSummary, type Student, type StudentMonth } from "@/lib/api";
+import { fmtThaiDate, fmtTime, hoursLabel, monthGrid, THAI_MONTHS, THAI_WEEKDAYS, todayBkk } from "@/lib/time";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Select } from "@/components/ui/input";
+import { Table, TBody, THead, Td, Th } from "@/components/ui/table";
+import { EditAttendanceDialog, ManualCheckinDialog } from "@/components/AttendanceDialogs";
+import { cn } from "@/lib/utils";
+
+export default function DashboardPage() {
+  const today = todayBkk();
+  const [ym, setYm] = useState(() => ({ y: Number(today.slice(0, 4)), m: Number(today.slice(5, 7)) }));
+  const [selectedDay, setSelectedDay] = useState(today);
+  const [month, setMonth] = useState<MonthSummary | null>(null);
+  const [day, setDay] = useState<DayDetail | null>(null);
+  const [students, setStudents] = useState<Student[]>([]);
+  const [studentId, setStudentId] = useState<number | null>(null);
+  const [studentMonth, setStudentMonth] = useState<StudentMonth | null>(null);
+  const [forgotten, setForgotten] = useState<Attendance[]>([]);
+  const [editing, setEditing] = useState<Attendance | null>(null);
+  const [manual, setManual] = useState(false);
+
+  const reload = useCallback(async () => {
+    const [m, d, f] = await Promise.all([
+      api<MonthSummary>(`/api/dashboard/month?year=${ym.y}&month=${ym.m}`),
+      api<DayDetail>(`/api/dashboard/day?day=${selectedDay}`),
+      api<Attendance[]>("/api/attendance/forgotten-checkouts"),
+    ]);
+    setMonth(m);
+    setDay(d);
+    setForgotten(f);
+    setStudentMonth(studentId ? await api<StudentMonth>(`/api/dashboard/student/${studentId}?year=${ym.y}&month=${ym.m}`) : null);
+  }, [ym, selectedDay, studentId]);
+
+  useEffect(() => { void reload(); }, [reload]);
+  useEffect(() => { api<Student[]>("/api/students").then(setStudents).catch(() => {}); }, []);
+
+  const byDate = useMemo(() => new Map(month?.days.map((d) => [d.date, d]) ?? []), [month]);
+  const studentDays = useMemo(() => new Map(studentMonth?.records.map((r) => [r.attend_date, r]) ?? []), [studentMonth]);
+
+  function shift(delta: number) {
+    setYm(({ y, m }) => {
+      const idx = y * 12 + (m - 1) + delta;
+      return { y: Math.floor(idx / 12), m: (idx % 12) + 1 };
+    });
+  }
+
+  const todaySummary = byDate.get(today);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <h1 className="mr-auto text-2xl font-bold">แดชบอร์ด</h1>
+        <Select className="w-64" value={studentId ?? ""} onChange={(e) => setStudentId(e.target.value ? Number(e.target.value) : null)} aria-label="กรองตามนักเรียน">
+          <option value="">ดูนักเรียนทุกคน</option>
+          {students.map((s) => <option key={s.id} value={s.id}>{s.nickname} · {s.first_name} ({s.student_code})</option>)}
+        </Select>
+        <Button onClick={() => setManual(true)}><ClipboardEdit className="h-4 w-4" />เช็คชื่อแบบแมนนวล</Button>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-4">
+        <StatCard label="วันนี้มาเรียน" value={todaySummary?.present ?? 0} />
+        <StatCard label="วันนี้ลา / ขาด" value={`${todaySummary?.leave ?? 0} / ${todaySummary?.absent ?? 0}`} />
+        <StatCard label={`รวมเดือน ${THAI_MONTHS[ym.m - 1]} (คน-ครั้ง)`} value={month?.total_present ?? 0} />
+        <StatCard label="ลืมสแกนออก (รอแก้ไข)" value={forgotten.length} warn={forgotten.length > 0} />
+      </div>
+
+      {studentMonth && (
+        <Card className="border-primary/30 bg-primary/5">
+          <CardContent className="flex flex-wrap items-center gap-6 p-4">
+            <div>
+              <div className="text-lg font-bold">{studentMonth.student.nickname} · {studentMonth.student.first_name} {studentMonth.student.last_name}</div>
+              <div className="text-sm text-muted-foreground">{THAI_MONTHS[ym.m - 1]} {ym.y + 543}</div>
+            </div>
+            <div><span className="text-2xl font-bold">{studentMonth.days_present}</span> วันที่มาเรียน</div>
+            <div><span className="text-2xl font-bold">{hoursLabel(studentMonth.total_hours)}</span> รวมชั่วโมง</div>
+            <Button variant="ghost" size="sm" className="ml-auto" onClick={() => setStudentId(null)}><X className="h-4 w-4" />ล้างตัวกรอง</Button>
+          </CardContent>
+        </Card>
+      )}
+
+      <div className="grid gap-4 xl:grid-cols-[1.1fr_1fr]">
+        <Card>
+          <CardHeader className="flex-row items-center justify-between">
+            <Button variant="ghost" size="icon" onClick={() => shift(-1)} aria-label="เดือนก่อน"><ChevronLeft className="h-5 w-5" /></Button>
+            <CardTitle>{THAI_MONTHS[ym.m - 1]} {ym.y + 543}</CardTitle>
+            <Button variant="ghost" size="icon" onClick={() => shift(1)} aria-label="เดือนถัดไป"><ChevronRight className="h-5 w-5" /></Button>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-7 gap-1 text-center text-xs text-muted-foreground">
+              {THAI_WEEKDAYS.map((w) => <div key={w} className="py-1">{w}</div>)}
+            </div>
+            <div className="grid grid-cols-7 gap-1">
+              {monthGrid(ym.y, ym.m).map((d, i) => {
+                if (!d) return <div key={`e${i}`} />;
+                const s = byDate.get(d);
+                const sr = studentDays.get(d);
+                const highlighted = studentId ? sr?.status === "present" : false;
+                return (
+                  <button key={d} onClick={() => setSelectedDay(d)}
+                    className={cn(
+                      "flex min-h-16 flex-col items-start rounded-lg border p-1.5 text-left transition hover:border-primary",
+                      d === selectedDay ? "border-primary ring-2 ring-primary/30" : "border-border",
+                      d === today && "bg-blue-50",
+                      highlighted && "bg-emerald-100",
+                      studentId && sr && sr.status !== "present" && "bg-amber-50",
+                    )}>
+                    <span className="text-xs font-medium">{Number(d.slice(8))}</span>
+                    {studentId ? (
+                      sr && <span className="mt-auto text-xs">{sr.status === "present" ? hoursLabel(sr.billable_hours) : STATUS_LABEL[sr.status]}</span>
+                    ) : (
+                      s && s.present > 0 && <span className="mt-auto text-lg font-bold leading-none text-primary">{s.present}<span className="ml-0.5 text-[10px] font-normal text-muted-foreground">คน</span></span>
+                    )}
+                    {!studentId && s && s.forgot_checkout > 0 && <span className="text-[10px] text-amber-600">⚠ {s.forgot_checkout}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>{fmtThaiDate(selectedDay)}</CardTitle>
+            {day && (
+              <div className="flex gap-2 text-sm">
+                <Badge variant="success">มาเรียน {day.present}</Badge>
+                <Badge variant="warning">ลา {day.leave}</Badge>
+                <Badge variant="danger">ขาด {day.absent}</Badge>
+                {day.forgot_checkout > 0 && <Badge variant="warning">ลืมสแกนออก {day.forgot_checkout}</Badge>}
+              </div>
+            )}
+          </CardHeader>
+          <CardContent className="p-0">
+            <RecordsTable records={(day?.records ?? []).filter((r) => !studentId || r.student_id === studentId)} onEdit={setEditing} />
+          </CardContent>
+        </Card>
+      </div>
+
+      {forgotten.length > 0 && (
+        <Card className="border-amber-300">
+          <CardHeader><CardTitle className="text-amber-700">⚠ ลืมสแกนออก — กรุณาแก้ไขเวลาออก</CardTitle></CardHeader>
+          <CardContent className="p-0"><RecordsTable records={forgotten} onEdit={setEditing} showDate /></CardContent>
+        </Card>
+      )}
+
+      {editing && <EditAttendanceDialog record={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void reload(); }} />}
+      {manual && <ManualCheckinDialog defaultDate={selectedDay} onClose={() => setManual(false)} onSaved={() => { setManual(false); void reload(); }} />}
+    </div>
+  );
+}
+
+function StatCard({ label, value, warn }: { label: string; value: number | string; warn?: boolean }) {
+  return (
+    <Card className={cn(warn && "border-amber-300 bg-amber-50")}>
+      <CardContent className="p-4">
+        <div className="text-xs text-muted-foreground">{label}</div>
+        <div className="text-3xl font-bold">{value}</div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function RecordsTable({ records, onEdit, showDate }: { records: Attendance[]; onEdit: (r: Attendance) => void; showDate?: boolean }) {
+  return (
+    <Table>
+      <THead>
+        <tr>
+          {showDate && <Th>วันที่</Th>}
+          <Th>นักเรียน</Th><Th>สถานะ</Th><Th>เข้า</Th><Th>ออก</Th><Th>ชม.</Th><Th>วิธี</Th><Th></Th>
+        </tr>
+      </THead>
+      <TBody>
+        {records.map((r) => (
+          <tr key={r.id} className={cn(r.forgot_checkout && "bg-amber-50")}>
+            {showDate && <Td>{fmtThaiDate(r.attend_date)}</Td>}
+            <Td>
+              <div className="font-semibold">{r.student_nickname}</div>
+              <div className="text-xs text-muted-foreground">{r.student_code}</div>
+            </Td>
+            <Td>
+              <Badge variant={r.status === "present" ? "success" : r.status === "leave" ? "warning" : "danger"}>{STATUS_LABEL[r.status]}</Badge>
+              {r.forgot_checkout && <Badge variant="warning" className="ml-1">ลืมสแกนออก</Badge>}
+              {r.edited && <Badge variant="muted" className="ml-1">แก้ไขแล้ว</Badge>}
+            </Td>
+            <Td>{fmtTime(r.check_in_at)}</Td>
+            <Td>{fmtTime(r.check_out_at)}</Td>
+            <Td>{r.billable_hours ?? "-"}</Td>
+            <Td className="text-xs">{r.method === "qr" ? "QR" : "แมนนวล"}</Td>
+            <Td><Button size="sm" variant="ghost" onClick={() => onEdit(r)}><Pencil className="h-4 w-4" />แก้ไข</Button></Td>
+          </tr>
+        ))}
+        {!records.length && <tr><Td colSpan={8} className="py-8 text-center text-muted-foreground">ไม่มีรายการ</Td></tr>}
+      </TBody>
+    </Table>
+  );
+}
