@@ -1,0 +1,56 @@
+from datetime import date
+
+from sqlmodel import col, select
+
+from ..models import Attendance, AttendanceEdit, AttendanceStatus, StaffUser
+from .base import BaseRepository
+
+
+class AttendanceRepository(BaseRepository[Attendance]):
+    model = Attendance
+
+    def day_record(self, student_id: int, day: date) -> Attendance | None:
+        return self.session.exec(
+            select(Attendance)
+            .where(Attendance.student_id == student_id, Attendance.attend_date == day)
+            .order_by(col(Attendance.id).desc())
+        ).first()
+
+    def in_range(self, start: date, end: date, student_id: int | None = None) -> list[Attendance]:
+        """Records with start <= attend_date < end."""
+        stmt = select(Attendance).where(Attendance.attend_date >= start, Attendance.attend_date < end)
+        if student_id is not None:
+            stmt = stmt.where(Attendance.student_id == student_id)
+        return list(self.session.exec(
+            stmt.order_by(Attendance.attend_date, col(Attendance.check_in_at), Attendance.id)
+        ).all())
+
+    def open_before(self, day: date) -> list[Attendance]:
+        """Present records before `day` with a check-in but no check-out."""
+        return list(self.session.exec(
+            select(Attendance).where(
+                Attendance.status == AttendanceStatus.present.value,
+                col(Attendance.check_in_at).is_not(None),
+                col(Attendance.check_out_at).is_(None),
+                Attendance.attend_date < day,
+            ).order_by(Attendance.attend_date, Attendance.id)
+        ).all())
+
+    # ---- edit history ----
+    def add_edit(self, edit: AttendanceEdit) -> None:
+        self.session.add(edit)
+
+    def edited_ids(self, ids: list[int]) -> set[int]:
+        if not ids:
+            return set()
+        return set(self.session.exec(
+            select(AttendanceEdit.attendance_id).where(col(AttendanceEdit.attendance_id).in_(ids)).distinct()
+        ).all())
+
+    def edits_with_editor(self, attendance_id: int) -> list[tuple[AttendanceEdit, str]]:
+        return list(self.session.exec(
+            select(AttendanceEdit, StaffUser.display_name)
+            .join(StaffUser, StaffUser.id == AttendanceEdit.edited_by)
+            .where(AttendanceEdit.attendance_id == attendance_id)
+            .order_by(AttendanceEdit.edited_at, AttendanceEdit.id)
+        ).all())

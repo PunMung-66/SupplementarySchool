@@ -1,17 +1,22 @@
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import settings
-from .routers import attendance, auth, dashboard, students
+from .controllers import attendance, auth, dashboard, students
+from .errors import DomainError
 
 
 def create_app() -> FastAPI:
     app = FastAPI(title="KM Attendance", version="0.1.0")
     for r in (auth.router, students.router, attendance.router, dashboard.router):
         app.include_router(r)
+
+    @app.exception_handler(DomainError)
+    def domain_error(_: Request, exc: DomainError):
+        return JSONResponse({"detail": exc.message}, status_code=exc.status_code)
 
     @app.get("/api/health")
     def health():

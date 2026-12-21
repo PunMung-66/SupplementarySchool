@@ -1,89 +1,71 @@
 import re
-import secrets
-from io import BytesIO
+from datetime import datetime
 from pathlib import Path
 
-from fastapi import HTTPException
-from PIL import Image, ImageOps
-from sqlmodel import Session, col, or_, select
-
 from ..config import settings
-from ..models import Student, StudentCard
-from ..schemas import CardOut, StudentOut
+from ..errors import NotFound
+from ..models import Student
+from ..repositories.cards import CardRepository
+from ..repositories.students import StudentRepository
+from ..schemas import CardOut, StudentCreate, StudentOut, StudentUpdate
+from .photo_storage import PhotoStorage
+
+REQUIRED = ("nickname", "first_name", "status")
 
 
-def next_student_code(session: Session) -> str:
-    prefix = settings.student_code_prefix
-    codes = session.exec(
-        select(Student.student_code).where(col(Student.student_code).startswith(prefix))
-    ).all()
-    pattern = re.compile(rf"^{re.escape(prefix)}(\d+)$")
-    numbers = [int(m.group(1)) for c in codes if (m := pattern.match(c))]
-    return f"{prefix}{(max(numbers, default=0) + 1):04d}"
+class StudentService:
+    def __init__(self, students: StudentRepository, cards: CardRepository, photos: PhotoStorage):
+        self.students = students
+        self.cards = cards
+        self.photos = photos
 
+    def get(self, student_id: int) -> Student:
+        s = self.students.get(student_id)
+        if s is None:
+            raise NotFound("ไม่พบนักเรียน")
+        return s
 
-def active_card(session: Session, student_id: int) -> StudentCard | None:
-    return session.exec(
-        select(StudentCard).where(
-            StudentCard.student_id == student_id, col(StudentCard.revoked_at).is_(None)
-        )
-    ).first()
+    def next_code(self) -> str:
+        prefix = settings.student_code_prefix
+        pattern = re.compile(rf"^{re.escape(prefix)}(\d+)$")
+        numbers = [int(m.group(1)) for c in self.students.codes_with_prefix(prefix) if (m := pattern.match(c))]
+        return f"{prefix}{(max(numbers, default=0) + 1):04d}"
 
+    def search(self, q: str | None, status: str | None) -> list[Student]:
+        return self.students.search(q, status)
 
-def student_out(session: Session, student: Student) -> StudentOut:
-    card = active_card(session, student.id)
-    out = StudentOut.model_validate(student)
-    out.has_photo = bool(student.photo_path)
-    if student.photo_path:
-        out.photo_url = f"/api/students/{student.id}/photo?v={Path(student.photo_path).stem}"
-    out.active_card = CardOut.model_validate(card) if card else None
-    return out
+    def create(self, data: StudentCreate, now: datetime) -> Student:
+        s = Student(**data.model_dump(), student_code=self.next_code(), created_at=now, updated_at=now)
+        return self.students.save(s)
 
+    def update(self, student_id: int, data: StudentUpdate, now: datetime) -> Student:
+        s = self.get(student_id)
+        for k, v in data.model_dump(exclude_unset=True).items():
+            if isinstance(v, str):
+                v = v.strip() or None
+            if k in REQUIRED and v is None:
+                continue
+            setattr(s, k, v)
+        s.updated_at = now
+        return self.students.save(s)
 
-def search_students(
-    session: Session, q: str | None, status: str | None, limit: int = 500
-) -> list[Student]:
-    stmt = select(Student)
-    if q:
-        like = f"%{q.strip()}%"
-        stmt = stmt.where(
-            or_(
-                col(Student.nickname).ilike(like),
-                col(Student.first_name).ilike(like),
-                col(Student.last_name).ilike(like),
-                col(Student.student_code).ilike(like),
-            )
-        )
-    if status:
-        stmt = stmt.where(Student.status == status)
-    return list(session.exec(stmt.order_by(Student.student_code).limit(limit)).all())
+    def set_photo(self, student_id: int, data: bytes, now: datetime) -> Student:
+        s = self.get(student_id)
+        s.photo_path = self.photos.save(s.id, data, s.photo_path)
+        s.updated_at = now
+        return self.students.save(s)
 
+    def photo_file(self, student_id: int) -> Path:
+        p = self.photos.path(self.get(student_id).photo_path)
+        if p is None:
+            raise NotFound("ไม่มีรูป")
+        return p
 
-MAX_PHOTO_BYTES = 10 * 1024 * 1024
-
-
-def save_photo(student: Student, data: bytes) -> str:
-    if len(data) > MAX_PHOTO_BYTES:
-        raise HTTPException(413, "ไฟล์รูปใหญ่เกินไป (สูงสุด 10MB)")
-    try:
-        img = Image.open(BytesIO(data))
-        img = ImageOps.exif_transpose(img).convert("RGB")
-    except Exception:
-        raise HTTPException(400, "ไฟล์ไม่ใช่รูปภาพที่รองรับ")
-    img.thumbnail((800, 800))
-    photos = settings.photos_dir
-    photos.mkdir(parents=True, exist_ok=True)
-    name = f"{student.id}_{secrets.token_hex(4)}.jpg"
-    img.save(photos / name, "JPEG", quality=88)
-    if student.photo_path:
-        old = photos / Path(student.photo_path).name
-        if old.exists():
-            old.unlink()
-    return name
-
-
-def photo_file(student: Student) -> Path | None:
-    if not student.photo_path:
-        return None
-    p = settings.photos_dir / Path(student.photo_path).name
-    return p if p.exists() else None
+    def to_out(self, student: Student) -> StudentOut:
+        card = self.cards.active_for(student.id)
+        out = StudentOut.model_validate(student)
+        out.has_photo = bool(student.photo_path)
+        if student.photo_path:
+            out.photo_url = f"/api/students/{student.id}/photo?v={Path(student.photo_path).stem}"
+        out.active_card = CardOut.model_validate(card) if card else None
+        return out

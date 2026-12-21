@@ -1,0 +1,112 @@
+"""FastAPI dependency wiring: session -> repositories -> services, plus auth guards.
+Tests can override any of these with app.dependency_overrides."""
+
+from datetime import datetime
+from typing import Annotated
+
+from fastapi import Depends, HTTPException, Request, status
+from sqlmodel import Session
+
+from .clock import get_now
+from .db import get_session
+from .models import Role, StaffUser
+from .repositories.attendance import AttendanceRepository
+from .repositories.cards import CardRepository
+from .repositories.students import StudentRepository
+from .repositories.users import UserRepository
+from .security import COOKIE_NAME, decode_user_id
+from .services.attendance import AttendanceService
+from .services.auth import AuthService
+from .services.cards import CardService
+from .services.dashboard import DashboardService
+from .services.photo_storage import PhotoStorage
+from .services.students import StudentService
+
+SessionDep = Annotated[Session, Depends(get_session)]
+NowDep = Annotated[datetime, Depends(get_now)]
+
+
+# ---------- repositories ----------
+def get_user_repo(s: SessionDep) -> UserRepository:
+    return UserRepository(s)
+
+
+def get_student_repo(s: SessionDep) -> StudentRepository:
+    return StudentRepository(s)
+
+
+def get_card_repo(s: SessionDep) -> CardRepository:
+    return CardRepository(s)
+
+
+def get_attendance_repo(s: SessionDep) -> AttendanceRepository:
+    return AttendanceRepository(s)
+
+
+def get_photo_storage() -> PhotoStorage:
+    return PhotoStorage()
+
+
+UserRepoDep = Annotated[UserRepository, Depends(get_user_repo)]
+StudentRepoDep = Annotated[StudentRepository, Depends(get_student_repo)]
+CardRepoDep = Annotated[CardRepository, Depends(get_card_repo)]
+AttendanceRepoDep = Annotated[AttendanceRepository, Depends(get_attendance_repo)]
+PhotoDep = Annotated[PhotoStorage, Depends(get_photo_storage)]
+
+
+# ---------- services ----------
+def get_auth_service(users: UserRepoDep) -> AuthService:
+    return AuthService(users)
+
+
+def get_student_service(students: StudentRepoDep, cards: CardRepoDep, photos: PhotoDep) -> StudentService:
+    return StudentService(students, cards, photos)
+
+
+def get_card_service(students: StudentRepoDep, cards: CardRepoDep, photos: PhotoDep) -> CardService:
+    return CardService(students, cards, photos)
+
+
+def get_attendance_service(att: AttendanceRepoDep, students: StudentRepoDep, cards: CardRepoDep) -> AttendanceService:
+    return AttendanceService(att, students, cards)
+
+
+AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
+StudentServiceDep = Annotated[StudentService, Depends(get_student_service)]
+CardServiceDep = Annotated[CardService, Depends(get_card_service)]
+AttendanceServiceDep = Annotated[AttendanceService, Depends(get_attendance_service)]
+
+
+def get_dashboard_service(att: AttendanceRepoDep, students: StudentRepoDep,
+                          att_svc: AttendanceServiceDep, student_svc: StudentServiceDep) -> DashboardService:
+    return DashboardService(att, students, att_svc, student_svc)
+
+
+DashboardServiceDep = Annotated[DashboardService, Depends(get_dashboard_service)]
+
+
+# ---------- auth ----------
+def get_current_user(request: Request, users: UserRepoDep) -> StaffUser:
+    header = request.headers.get("Authorization", "")
+    token = header[7:].strip() if header.lower().startswith("bearer ") else request.cookies.get(COOKIE_NAME)
+    user_id = decode_user_id(token) if token else None
+    user = users.get(user_id) if user_id else None
+    if user is None or not user.is_active:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "กรุณาเข้าสู่ระบบ")
+    return user
+
+
+def require_roles(*roles: Role):
+    allowed = {r.value for r in roles}
+
+    def checker(user: Annotated[StaffUser, Depends(get_current_user)]) -> StaffUser:
+        if user.role not in allowed:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "ไม่มีสิทธิ์ใช้งานส่วนนี้")
+        return user
+
+    return checker
+
+
+# Phase 1: admin and staff can use everything (teachers come later).
+StaffDep = Annotated[StaffUser, Depends(require_roles(Role.admin, Role.staff))]
+AdminDep = Annotated[StaffUser, Depends(require_roles(Role.admin))]

@@ -1,213 +1,56 @@
-"""Student card generation: QR token issue/reissue, PNG card render, PDF sheet."""
-
 import secrets
 from datetime import datetime
-from functools import lru_cache
-from io import BytesIO
-from pathlib import Path
 
-import qrcode
-from PIL import Image, ImageDraw, ImageFont, ImageOps
-from reportlab.lib.pagesizes import A4
-from reportlab.lib.units import mm
-from reportlab.lib.utils import ImageReader
-from reportlab.pdfgen import canvas
-from sqlmodel import Session, col, select
-
-from ..config import settings
+from ..errors import NotFound
 from ..models import Student, StudentCard
-from .students import photo_file
-
-# ID-1 / credit card size
-CARD_W_MM, CARD_H_MM = 85.6, 54.0
-DPI = 300
-CARD_W_PX = round(CARD_W_MM / 25.4 * DPI)  # 1011
-CARD_H_PX = round(CARD_H_MM / 25.4 * DPI)  # 638
-
-PRIMARY = (30, 64, 175)
-ACCENT = (236, 72, 153)
+from ..repositories.cards import CardRepository
+from ..repositories.students import StudentRepository
+from . import card_render
+from .photo_storage import PhotoStorage
 
 
-def issue_card(session: Session, student: Student, issued_by: int, now: datetime) -> StudentCard:
-    """Issue a new card; any active card of the student is revoked first."""
-    for old in session.exec(
-        select(StudentCard).where(
-            StudentCard.student_id == student.id, col(StudentCard.revoked_at).is_(None)
-        )
-    ).all():
-        old.revoked_at = now
-        session.add(old)
-    card = StudentCard(
-        student_id=student.id,
-        qr_token=secrets.token_urlsafe(24),
-        issued_at=now,
-        issued_by=issued_by,
-    )
-    session.add(card)
-    session.commit()
-    session.refresh(card)
-    return card
+class CardService:
+    def __init__(self, students: StudentRepository, cards: CardRepository, photos: PhotoStorage):
+        self.students = students
+        self.cards = cards
+        self.photos = photos
 
+    def _student(self, student_id: int) -> Student:
+        s = self.students.get(student_id)
+        if s is None:
+            raise NotFound("ไม่พบนักเรียน")
+        return s
 
-# ---------------- rendering ----------------
-_REGULAR_CANDIDATES = [
-    "C:/Windows/Fonts/LeelawUI.ttf",
-    "C:/Windows/Fonts/tahoma.ttf",
-    "/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf",
-    "/usr/share/fonts/opentype/noto/NotoSansThai-Regular.ttf",
-    "/usr/share/fonts/noto/NotoSansThai-Regular.ttf",
-    "/usr/share/fonts/truetype/tlwg/Garuda.ttf",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-]
-_BOLD_CANDIDATES = [
-    "C:/Windows/Fonts/LeelaUIb.ttf",
-    "C:/Windows/Fonts/tahomabd.ttf",
-    "/usr/share/fonts/truetype/noto/NotoSansThai-Bold.ttf",
-    "/usr/share/fonts/opentype/noto/NotoSansThai-Bold.ttf",
-    "/usr/share/fonts/noto/NotoSansThai-Bold.ttf",
-    "/usr/share/fonts/truetype/tlwg/Garuda-Bold.ttf",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-]
+    def issue(self, student_id: int, issued_by: int, now: datetime) -> StudentCard:
+        """Issue a new card. Rule: at most one active card per student, so any
+        active card is revoked first (reissue after a lost card)."""
+        student = self._student(student_id)
+        for old in self.cards.all_active_for(student.id):
+            old.revoked_at = now
+            self.cards.add(old)
+        card = StudentCard(student_id=student.id, qr_token=secrets.token_urlsafe(24), issued_at=now, issued_by=issued_by)
+        return self.cards.save(card)
 
+    def history(self, student_id: int) -> list[StudentCard]:
+        self._student(student_id)
+        return self.cards.history(student_id)
 
-def _find_font(configured: str, candidates: list[str]) -> str | None:
-    for p in [configured, *candidates]:
-        if p and Path(p).exists():
-            return p
-    return None
+    def preview_png(self, student_id: int) -> bytes:
+        s = self._student(student_id)
+        card = self.cards.active_for(s.id)
+        return card_render.card_png(s, card.qr_token if card else None, self.photos.path(s.photo_path))
 
+    def qr_png(self, student_id: int) -> bytes:
+        card = self.cards.active_for(self._student(student_id).id)
+        if card is None:
+            raise NotFound("นักเรียนยังไม่มีบัตร")
+        return card_render.qr_png(card.qr_token)
 
-@lru_cache(maxsize=32)
-def _font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    path = (
-        _find_font(settings.card_font_bold_path, _BOLD_CANDIDATES)
-        if bold
-        else _find_font(settings.card_font_path, _REGULAR_CANDIDATES)
-    )
-    if path:
-        return ImageFont.truetype(path, size)
-    return ImageFont.load_default(size)
-
-
-def _qr_image(token: str, size: int) -> Image.Image:
-    qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, border=2, box_size=10)
-    qr.add_data(token)
-    qr.make(fit=True)
-    img = qr.make_image(fill_color="black", back_color="white").convert("RGB")
-    return img.resize((size, size), Image.NEAREST)
-
-
-def _fit_text(draw: ImageDraw.ImageDraw, text: str, max_w: int, size: int, bold: bool):
-    while size > 14:
-        f = _font(size, bold)
-        if draw.textlength(text, font=f) <= max_w:
-            return f
-        size -= 2
-    return _font(size, bold)
-
-
-def render_card(student: Student, token: str | None) -> Image.Image:
-    W, H = CARD_W_PX, CARD_H_PX
-    img = Image.new("RGB", (W, H), "white")
-    d = ImageDraw.Draw(img)
-
-    # header band
-    header_h = 120
-    d.rectangle([0, 0, W, header_h], fill=PRIMARY)
-    d.rectangle([0, header_h, W, header_h + 10], fill=ACCENT)
-    logo_box = (24, 15, 24 + 90, 15 + 90)
-    logo = None
-    if settings.card_logo_path and Path(settings.card_logo_path).exists():
-        try:
-            logo = Image.open(settings.card_logo_path).convert("RGBA")
-        except Exception:
-            logo = None
-    if logo:
-        logo = ImageOps.contain(logo, (90, 90))
-        img.paste(logo, logo_box[:2], logo)
-    else:
-        d.ellipse(logo_box, fill="white")
-        d.text(((logo_box[0] + logo_box[2]) / 2, (logo_box[1] + logo_box[3]) / 2),
-               "LOGO", font=_font(22, True), fill=PRIMARY, anchor="mm")
-    d.text((136, 38), settings.school_name, font=_fit_text(d, settings.school_name, W - 160, 40, True),
-           fill="white", anchor="lm")
-    d.text((136, 88), "บัตรประจำตัวนักเรียน  STUDENT CARD", font=_font(24), fill=(219, 234, 254), anchor="lm")
-
-    # photo
-    px, py, pw, ph = 36, 160, 270, 340
-    photo = photo_file(student)
-    if photo:
-        try:
-            p = ImageOps.fit(Image.open(photo).convert("RGB"), (pw, ph))
-            img.paste(p, (px, py))
-        except Exception:
-            photo = None
-    if not photo:
-        d.rectangle([px, py, px + pw, py + ph], fill=(241, 245, 249))
-        d.text((px + pw / 2, py + ph / 2), "รูปถ่าย", font=_font(32), fill=(148, 163, 184), anchor="mm")
-    d.rectangle([px, py, px + pw, py + ph], outline=(203, 213, 225), width=3)
-
-    # text block
-    tx = px + pw + 30
-    qr_size = 300
-    text_w = W - tx - qr_size - 40
-    d.text((tx, 175), "ชื่อเล่น", font=_font(24), fill=(100, 116, 139))
-    d.text((tx, 205), student.nickname, font=_fit_text(d, student.nickname, text_w, 72, True), fill=(15, 23, 42))
-    full = f"{student.first_name} {student.last_name or ''}".strip()
-    d.text((tx, 320), "ชื่อ-นามสกุล", font=_font(24), fill=(100, 116, 139))
-    d.text((tx, 352), full, font=_fit_text(d, full, text_w, 34, False), fill=(15, 23, 42))
-    d.text((tx, 425), "รหัสนักเรียน", font=_font(24), fill=(100, 116, 139))
-    d.text((tx, 455), student.student_code, font=_font(42, True), fill=PRIMARY)
-
-    # QR
-    qx, qy = W - qr_size - 30, 165
-    if token:
-        img.paste(_qr_image(token, qr_size), (qx, qy))
-    else:
-        d.rectangle([qx, qy, qx + qr_size, qy + qr_size], outline=(203, 213, 225), width=3)
-        d.text((qx + qr_size / 2, qy + qr_size / 2), "ยังไม่ออกบัตร", font=_font(28), fill=(148, 163, 184), anchor="mm")
-    d.text((qx + qr_size / 2, qy + qr_size + 22), "สแกนเพื่อเช็คชื่อ", font=_font(22), fill=(100, 116, 139), anchor="mm")
-
-    # footer
-    d.rectangle([0, H - 26, W, H], fill=PRIMARY)
-    # rounded-corner guide (light) for cutting
-    d.rounded_rectangle([0, 0, W - 1, H - 1], radius=36, outline=(226, 232, 240), width=2)
-    return img
-
-
-def card_png(student: Student, token: str | None) -> bytes:
-    buf = BytesIO()
-    render_card(student, token).save(buf, "PNG", dpi=(DPI, DPI))
-    return buf.getvalue()
-
-
-def cards_pdf(items: list[tuple[Student, str]]) -> bytes:
-    """A4 sheet, 2 columns x 5 rows of credit-card-size cards with cut gaps."""
-    buf = BytesIO()
-    page_w, page_h = A4
-    cols, rows = 2, 5
-    gap_x, gap_y = 6 * mm, 2.5 * mm
-    cw, ch = CARD_W_MM * mm, CARD_H_MM * mm
-    margin_x = (page_w - cols * cw - (cols - 1) * gap_x) / 2
-    margin_y = (page_h - rows * ch - (rows - 1) * gap_y) / 2
-    c = canvas.Canvas(buf, pagesize=A4)
-    c.setTitle("Student cards")
-    per_page = cols * rows
-    for i, (student, token) in enumerate(items):
-        if i and i % per_page == 0:
-            c.showPage()
-        slot = i % per_page
-        r, col_ = divmod(slot, cols)
-        x = margin_x + col_ * (cw + gap_x)
-        y = page_h - margin_y - (r + 1) * ch - r * gap_y
-        png = BytesIO()
-        render_card(student, token).save(png, "PNG")
-        png.seek(0)
-        c.drawImage(ImageReader(png), x, y, width=cw, height=ch)
-        c.setStrokeColorRGB(0.8, 0.8, 0.8)
-        c.setLineWidth(0.3)
-        c.rect(x, y, cw, ch)
-    if not items:
-        c.drawString(72, page_h - 72, "No cards")
-    c.save()
-    return buf.getvalue()
+    def pdf(self, student_ids: list[int], issued_by: int, now: datetime) -> bytes:
+        """PDF sheet for the given students; students without an active card get one issued."""
+        items = []
+        for sid in student_ids:
+            s = self._student(sid)
+            card = self.cards.active_for(s.id) or self.issue(s.id, issued_by, now)
+            items.append((s, card.qr_token, self.photos.path(s.photo_path)))
+        return card_render.cards_pdf(items)

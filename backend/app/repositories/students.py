@@ -1,0 +1,32 @@
+from sqlmodel import col, or_, select
+
+from ..models import Student
+from .base import BaseRepository
+
+
+class StudentRepository(BaseRepository[Student]):
+    model = Student
+
+    def codes_with_prefix(self, prefix: str) -> list[str]:
+        return list(self.session.exec(
+            select(Student.student_code).where(col(Student.student_code).startswith(prefix))
+        ).all())
+
+    def search(self, q: str | None, status: str | None, limit: int = 500) -> list[Student]:
+        stmt = select(Student)
+        if q:
+            like = f"%{q.strip()}%"
+            stmt = stmt.where(or_(
+                col(Student.nickname).ilike(like),
+                col(Student.first_name).ilike(like),
+                col(Student.last_name).ilike(like),
+                col(Student.student_code).ilike(like),
+            ))
+        if status:
+            stmt = stmt.where(Student.status == status)
+        return list(self.session.exec(stmt.order_by(Student.student_code).limit(limit)).all())
+
+    def by_ids(self, ids: set[int]) -> dict[int, Student]:
+        if not ids:
+            return {}
+        return {s.id: s for s in self.session.exec(select(Student).where(col(Student.id).in_(ids))).all()}

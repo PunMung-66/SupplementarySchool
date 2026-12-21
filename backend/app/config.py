@@ -10,7 +10,7 @@ class Settings(BaseSettings):
         env_prefix="APP_", env_file=BACKEND_DIR / ".env", extra="ignore"
     )
 
-    secret_key: str = "dev-secret-change-me"
+    secret_key: str = "dev-only-secret-change-me-in-backend-dot-env"
     database_url: str = f"sqlite:///{(BACKEND_DIR / 'data' / 'app.db').as_posix()}"
     data_dir: Path = BACKEND_DIR / "data"
     timezone: str = "Asia/Bangkok"

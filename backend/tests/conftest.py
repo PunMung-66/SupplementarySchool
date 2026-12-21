@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, SQLModel
 
-from app.auth import hash_password
+from app.security import hash_password
 from app.clock import get_now
 from app.config import settings
 from app.db import get_session, make_engine

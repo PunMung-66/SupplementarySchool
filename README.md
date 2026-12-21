@@ -1,0 +1,113 @@
+# ระบบเช็คชื่อ ครูหมวย · KM Attendance (Phase 1)
+
+ระบบสำหรับเจ้าหน้าที่ (staff/admin) ของโรงเรียนกวดวิชา: จัดการนักเรียน, ออก/พิมพ์บัตรนักเรียนที่มี QR,
+สแกนเช็คชื่อเข้า-ออกด้วยกล้องหรือเครื่องสแกน USB, เช็คชื่อแบบแมนนวล, แก้ไขเวลาพร้อมประวัติ และแดชบอร์ดปฏิทิน
+
+Staff-only attendance system: students CRUD, printable QR student cards, webcam/USB scanning with
+check-in/check-out, manual check-in, audited edits and a calendar dashboard.
+
+## Stack
+- **Backend:** FastAPI + SQLModel (SQLAlchemy) + SQLite (WAL) + Alembic · argon2 passwords · JWT in an httpOnly cookie (or `Authorization: Bearer`)
+- **Frontend:** React + Vite + TypeScript + Tailwind v4 + shadcn/ui-style components · `html5-qrcode`
+- Datetimes are stored as UTC; business dates (`attend_date`) and display use `Asia/Bangkok`. No raw SQL, so moving to Postgres later only needs a new `APP_DATABASE_URL`.
+
+## Project layout / โครงสร้าง
+
+```
+backend/
+  app/
+    controllers/    # HTTP only (FastAPI routers): parse request -> call service -> response. No DB queries.
+    services/       # business rules: scan in/out, duplicate window, hours rounding, card reissue, audited edits, dashboard
+      card_render.py  # pure rendering of card PNG / QR / A4 PDF (no DB)
+      photo_storage.py
+    repositories/   # every database query (SQLModel sessions)
+    schemas.py      # DTOs: request/response models
+    models.py       # tables (5 tables of phase 1)
+    deps.py         # dependency wiring: session -> repositories -> services, auth guards
+    errors.py       # domain errors (NotFound, Conflict, ...) mapped to HTTP codes in main.py
+    security.py     # argon2 + JWT
+    cli.py          # create-admin, forgotten-checkouts
+  alembic/          # migrations (render_as_batch=True for SQLite)
+  tests/            # pytest
+frontend/           # React app (pages: Login, Scan, Students, Dashboard, Card print)
+```
+
+Request flow: `controller -> service -> repository -> SQLModel`. Services receive repositories through
+FastAPI dependencies (`app/deps.py`), so they can be unit-tested with real or fake repositories
+(see `tests/test_services_unit.py`).
+
+## Tables (Phase 1)
+`staff_users`, `students`, `student_cards`, `attendance`, `attendance_edits` — see `app/models.py`.
+Columns for later phases (`session_id`, `teacher_id`, `enrollment_id`, `makeup_for_id`, `fee`) already exist as nullable.
+
+## Setup on Windows (dev)
+
+Requirements: Python 3.12+ (`py`), Node.js LTS.
+
+```powershell
+cd backend
+py -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+copy .env.example .env        # then edit APP_SECRET_KEY (long random string)
+.venv\Scripts\alembic upgrade head
+.venv\Scripts\python -m app.cli create-admin --username admin --name "ครูหมวย"
+.venv\Scripts\uvicorn app.main:app --reload --port 8000
+```
+
+```powershell
+cd frontend
+npm install
+npm run dev          # http://localhost:5173  (proxies /api to :8000)
+```
+
+The webcam works on `http://localhost` or HTTPS only.
+
+## Tests
+
+```powershell
+cd backend
+.venv\Scripts\python -m pytest
+```
+
+```powershell
+cd frontend
+npm test
+npm run build
+```
+
+## How it works / กติกาหลัก
+- **Scan:** first scan of the day = check-in (`present`/`qr`). Next scan = check-out, `billable_hours` = duration rounded to the nearest 0.5 h (1h14m → 1.0, 1h15m → 1.5). More scans → "สแกนออกไปแล้ว". Scans within `APP_DUPLICATE_SCAN_SECONDS` (default 60) of the last one are ignored as duplicates. The day is the Bangkok date (a scan at 23:30 UTC counts on the next Bangkok day).
+- Unknown token → 404, revoked card → 410, inactive student → 403.
+- If a student was marked ลา/ขาด and then scans, the record becomes `present` and the change is logged.
+- **Manual check-in:** pick a student + date (past allowed, not future), times or ลา/ขาด. One record per student per day; fix existing ones with edit.
+- **Edit:** staff/admin can change status, check-in/out, hours, note. A reason is required; every changed field writes an `attendance_edits` row (old → new, who, when). Changing times recalculates hours unless hours are entered explicitly.
+- **ลืมสแกนออก:** records from earlier days with check-in but no check-out are left open (the system doesn't guess a time) and are flagged on the dashboard / `GET /api/attendance/forgotten-checkouts` until staff edit them.
+- **Cards:** QR contains only a random token (`secrets.token_urlsafe`), no personal data. Reissuing (lost card) revokes the old card.
+  Print from **Students → select → พิมพ์บัตร** (HTML, A4 2×5 cards of 85.6×54 mm; print at 100% with background graphics, or "Save as PDF").
+  A server-side PDF (`/api/cards/pdf?student_ids=1,2`) and PNG preview also exist.
+
+## Deploy on the home server with Tailscale
+
+```bash
+cd frontend && npm ci && npm run build        # FastAPI serves frontend/dist on the same port
+cd ../backend && .venv/bin/alembic upgrade head
+APP_COOKIE_SECURE=true .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
+sudo tailscale serve --bg 8000                # https://<machine>.<tailnet>.ts.net  (HTTPS needed for the webcam)
+```
+
+Run uvicorn as a service (systemd on Linux, NSSM / Task Scheduler on Windows).
+On Linux install `libraqm0` (`sudo apt install libraqm0 fonts-noto-core`) so the server-side PNG/PDF cards render Thai tone marks correctly.
+
+### Nightly backup (SQLite online backup)
+
+```bash
+# crontab -e   (02:30 every night, keep 30 days)
+30 2 * * * sqlite3 /srv/km/backend/data/app.db ".backup '/srv/km/backups/app-$(date +\%F).db'" && find /srv/km/backups -name 'app-*.db' -mtime +30 -delete
+```
+Also back up `backend/data/photos/`.
+
+## Decisions & notes
+- Auth: JWT (12 h) in an httpOnly cookie so `<img>` photo/QR URLs work; Bearer header also accepted (tests/CLI). Teachers get 403 in phase 1.
+- Students get codes `KM-0001`, `KM-0002`, … (prefix via `APP_STUDENT_CODE_PREFIX`).
+- Photos are resized to max 800 px JPEG under `data/photos`.
+- On this Windows machine Pillow has no text-shaping library (raqm), so the **server-side** PNG/PDF can drop Thai tone marks above upper vowels (e.g. ชื่อ). The browser print page renders Thai correctly and is the recommended way to print.

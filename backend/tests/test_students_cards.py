@@ -42,7 +42,7 @@ def test_photo_upload(client, make_student):
     assert img.status_code == 200 and img.headers["content-type"] == "image/jpeg"
     assert max(Image.open(BytesIO(img.content)).size) <= 800
     bad = client.post(f"/api/students/{s['id']}/photo", files={"file": ("x.png", b"not an image", "image/png")})
-    assert bad.status_code == 400
+    assert bad.status_code == 422
 
 
 def test_issue_and_reissue_card_revokes_old(client, make_student, session):

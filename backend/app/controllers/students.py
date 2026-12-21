@@ -1,0 +1,75 @@
+from typing import Annotated
+
+from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse, Response
+
+from ..deps import CardServiceDep, NowDep, StaffDep, StudentServiceDep
+from ..schemas import CardOut, StudentCreate, StudentOut, StudentUpdate
+
+router = APIRouter(prefix="/api", tags=["students"])
+NO_STORE = {"Cache-Control": "no-store"}
+
+
+@router.get("/students", response_model=list[StudentOut])
+def list_students(_: StaffDep, svc: StudentServiceDep, q: str | None = None, status: str | None = None):
+    return [svc.to_out(s) for s in svc.search(q, status)]
+
+
+@router.post("/students", response_model=StudentOut, status_code=201)
+def create_student(data: StudentCreate, _: StaffDep, svc: StudentServiceDep, now: NowDep):
+    return svc.to_out(svc.create(data, now))
+
+
+@router.get("/students/{student_id}", response_model=StudentOut)
+def get_student(student_id: int, _: StaffDep, svc: StudentServiceDep):
+    return svc.to_out(svc.get(student_id))
+
+
+@router.patch("/students/{student_id}", response_model=StudentOut)
+def update_student(student_id: int, data: StudentUpdate, _: StaffDep, svc: StudentServiceDep, now: NowDep):
+    return svc.to_out(svc.update(student_id, data, now))
+
+
+@router.post("/students/{student_id}/photo", response_model=StudentOut)
+async def upload_photo(student_id: int, _: StaffDep, svc: StudentServiceDep, now: NowDep, file: UploadFile = File(...)):
+    return svc.to_out(svc.set_photo(student_id, await file.read(), now))
+
+
+@router.get("/students/{student_id}/photo")
+def get_photo(student_id: int, _: StaffDep, svc: StudentServiceDep):
+    return FileResponse(svc.photo_file(student_id), media_type="image/jpeg")
+
+
+# ---------- cards ----------
+@router.post("/students/{student_id}/card", response_model=CardOut, status_code=201)
+def issue_card(student_id: int, user: StaffDep, cards: CardServiceDep, now: NowDep):
+    """Issue a card, or reissue (revokes the previous active card)."""
+    return cards.issue(student_id, user.id, now)
+
+
+@router.get("/students/{student_id}/cards", response_model=list[CardOut])
+def card_history(student_id: int, _: StaffDep, cards: CardServiceDep):
+    return cards.history(student_id)
+
+
+@router.get("/students/{student_id}/card.png")
+def card_preview(student_id: int, _: StaffDep, cards: CardServiceDep):
+    return Response(cards.preview_png(student_id), media_type="image/png", headers=NO_STORE)
+
+
+@router.get("/students/{student_id}/qr.png")
+def qr_png(student_id: int, _: StaffDep, cards: CardServiceDep):
+    """QR image of the student's active card (used by the browser card print page)."""
+    return Response(cards.qr_png(student_id), media_type="image/png", headers=NO_STORE)
+
+
+@router.get("/cards/pdf")
+def cards_pdf(user: StaffDep, cards: CardServiceDep, now: NowDep,
+              student_ids: Annotated[str, Query(description="comma-separated ids")]):
+    """PDF of cards (A4, 2x5). Students without an active card get one issued."""
+    try:
+        ids = [int(x) for x in student_ids.split(",") if x.strip()]
+    except ValueError:
+        raise HTTPException(422, "student_ids ไม่ถูกต้อง")
+    return Response(cards.pdf(ids, user.id, now), media_type="application/pdf",
+                    headers={"Content-Disposition": 'inline; filename="student-cards.pdf"'})
