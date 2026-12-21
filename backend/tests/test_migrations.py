@@ -43,3 +43,51 @@ def test_models_match_migration(tmp_path):
         diff = compare_metadata(MigrationContext.configure(conn), SQLModel.metadata)
     eng.dispose()
     assert diff == []
+
+
+def _cfg(url):
+    cfg = Config(str(BACKEND / "alembic.ini"))
+    cfg.set_main_option("script_location", str(BACKEND / "alembic"))
+    cfg.set_main_option("sqlalchemy.url", url)
+    cfg.attributes["configure_logger"] = False
+    return cfg
+
+
+def test_upgrade_preserves_existing_rows(tmp_path):
+    """Upgrade a DB that already has data at 0002 (before the attendance FKs) to head."""
+    from sqlalchemy import text
+
+    url = f"sqlite:///{(tmp_path / 'data.db').as_posix()}"
+    cfg = _cfg(url)
+    command.upgrade(cfg, "0002")
+    eng = create_engine(url)
+    now = "2026-12-20 09:00:00.000000"
+    with eng.begin() as c:
+        c.execute(text("INSERT INTO staff_users (id, username, password_hash, display_name, role, is_active, created_at) "
+                       "VALUES (1, 'admin', 'x', 'Admin', 'admin', 1, :n)"), {"n": now})
+        c.execute(text("INSERT INTO students (id, student_code, nickname, first_name, status, created_at, updated_at) "
+                       "VALUES (1, 'KM-0001', 'มิว', 'ก', 'active', :n, :n)"), {"n": now})
+        c.execute(text("INSERT INTO courses (id, name, price, quota_unit, quota_amount, absent_deducts, is_active, created_at, updated_at) "
+                       "VALUES (1, 'คณิต', 3000, 'session', 10, 0, 1, :n, :n)"), {"n": now})
+        c.execute(text("INSERT INTO enrollments (id, student_id, course_id, quota_total, price_paid, purchased_at, created_by, created_at) "
+                       "VALUES (1, 1, 1, 10, 3000, :n, 1, :n)"), {"n": now})
+        c.execute(text("INSERT INTO attendance (id, student_id, attend_date, status, method, enrollment_id, created_by, created_at) "
+                       "VALUES (1, 1, '2026-12-15', 'leave', 'manual', 1, 1, :n)"), {"n": now})
+        c.execute(text("INSERT INTO attendance (id, student_id, attend_date, status, method, check_in_at, enrollment_id, makeup_for_id, created_by, created_at) "
+                       "VALUES (2, 1, '2026-12-20', 'present', 'manual', :n, 1, 1, 1, :n)"), {"n": now})
+        c.execute(text("INSERT INTO attendance_edits (attendance_id, field, reason, edited_by, edited_at) VALUES (2, 'note', 'r', 1, :n)"), {"n": now})
+        c.execute(text("INSERT INTO quota_ledger (enrollment_id, delta, reason, attendance_id, created_by, created_at) VALUES (1, -1, 'attend', 2, 1, :n)"), {"n": now})
+    eng.dispose()
+
+    command.upgrade(cfg, "head")
+
+    eng = create_engine(url)
+    with eng.connect() as c:
+        rows = c.execute(text("SELECT id, enrollment_id, makeup_for_id, status FROM attendance ORDER BY id")).all()
+        assert [tuple(r) for r in rows] == [(1, 1, None, "leave"), (2, 1, 1, "present")]
+        assert c.execute(text("SELECT COUNT(*) FROM attendance_edits")).scalar() == 1
+        assert c.execute(text("SELECT COUNT(*) FROM quota_ledger")).scalar() == 1
+        assert c.execute(text("PRAGMA foreign_key_check")).all() == []
+    fks = {(tuple(f["constrained_columns"]), f["referred_table"]) for f in inspect(eng).get_foreign_keys("attendance")}
+    assert (("enrollment_id",), "enrollments") in fks and (("makeup_for_id",), "attendance") in fks
+    eng.dispose()
