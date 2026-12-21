@@ -129,3 +129,36 @@ def sell(client):
         assert r.status_code == 201, r.text
         return r.json()
     return _sell
+
+
+# ---------- phase 3 helpers ----------
+@pytest.fixture
+def teacher(client):
+    def _make(name="หมวย", **kw):
+        r = client.post("/api/teachers", json={"name": name, "pay_type": "hour", "pay_rate": 300, **kw})
+        assert r.status_code == 201, r.text
+        return r.json()
+    return _make
+
+
+@pytest.fixture
+def room(client):
+    def _make(name="ห้อง A", capacity=8):
+        r = client.post("/api/rooms", json={"name": name, "capacity": capacity})
+        assert r.status_code == 201, r.text
+        return r.json()
+    return _make
+
+
+@pytest.fixture
+def make_class(client, make_course):
+    def _make(teacher_id, weekday=0, start="16:00", end="18:00", course_id=None, room_id=None,
+              start_date="2026-12-01", end_date=None, name=None):
+        course_id = course_id or make_course()["id"]
+        r = client.post("/api/classes", json={
+            "course_id": course_id, "teacher_id": teacher_id, "room_id": room_id, "weekday": weekday,
+            "start_time": start, "end_time": end, "start_date": start_date, "end_date": end_date, "name": name,
+        })
+        assert r.status_code == 201, r.text
+        return r.json()
+    return _make

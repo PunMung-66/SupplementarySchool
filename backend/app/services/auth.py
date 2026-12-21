@@ -39,7 +39,11 @@ class AuthService:
         user = self.users.get(user_id)
         if user is None:
             raise NotFound("ไม่พบผู้ใช้")
-        for k, v in data.model_dump(exclude_unset=True).items():
+        values = data.model_dump(exclude_unset=True)
+        stays_admin = values.get("role", user.role) == "admin" and values.get("is_active", user.is_active) is not False
+        if user.role == "admin" and user.is_active and not stays_admin and self.users.active_admin_count() <= 1:
+            raise Conflict("ต้องมีผู้ดูแลระบบที่ใช้งานได้อย่างน้อย 1 คน")
+        for k, v in values.items():
             if k == "password":
                 user.password_hash = hash_password(v)
             elif v is not None or k == "teacher_id":

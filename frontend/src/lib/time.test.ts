@@ -54,3 +54,13 @@ describe("week helpers", () => {
     expect(addDays("2026-12-30", 3)).toBe("2027-01-02");
   });
 });
+
+describe("buildEditPayload teacher", () => {
+  const rec = { status: "present" as const, check_in_at: null, check_out_at: null, billable_hours: null, note: null, teacher_id: null };
+  const base = { status: "present" as const, check_in: "", check_out: "", hours: "", note: "" };
+  it("sends teacher_id only when changed", () => {
+    expect(buildEditPayload(rec, { ...base, teacher: "" }, "r")).toEqual({ reason: "r" });
+    expect(buildEditPayload(rec, { ...base, teacher: "3" }, "r")).toEqual({ reason: "r", teacher_id: 3 });
+    expect(buildEditPayload({ ...rec, teacher_id: 3 }, { ...base, teacher: "" }, "r")).toEqual({ reason: "r", teacher_id: null });
+  });
+});

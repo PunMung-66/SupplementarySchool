@@ -2,7 +2,7 @@ from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, field_validator, model_validator
 
 from .timeutil import iso_utc
 
@@ -137,6 +137,8 @@ class AttendanceOut(BaseModel):
     note: str | None
     enrollment_id: int | None
     makeup_for_id: int | None
+    session_id: int | None = None
+    teacher_id: int | None = None
     created_by: int
     created_at: UTCDateTime
     # computed
@@ -172,6 +174,7 @@ class ManualAttendanceIn(BaseModel):
     no_package: bool = False  # True = pay-per-visit, don't link a package
     fee: Decimal | None = Field(default=None, ge=0)
     makeup_for_id: int | None = None
+    teacher_id: int | None = None  # used only when no scheduled session matches (e.g. private lesson)
 
 
 class AttendanceEditIn(BaseModel):
@@ -184,6 +187,7 @@ class AttendanceEditIn(BaseModel):
     enrollment_id: int | None = None
     fee: Decimal | None = Field(default=None, ge=0)
     makeup_for_id: int | None = None
+    teacher_id: int | None = None
 
     @field_validator("reason")
     @classmethod
@@ -326,13 +330,15 @@ class QuotaAdjustIn(BaseModel):
     delta: Decimal = Field(description="positive adds quota, negative removes")
     kind: Literal["adjust", "refund"] = "adjust"
     note: str
+    amount: Decimal | None = Field(default=None, gt=0, description="money returned (refund only)")
 
-    @field_validator("delta")
-    @classmethod
-    def non_zero(cls, v: Decimal) -> Decimal:
-        if v == 0:
+    @model_validator(mode="after")
+    def check(self) -> "QuotaAdjustIn":
+        if self.amount is not None and self.kind != "refund":
+            raise ValueError("ระบุจำนวนเงินได้เฉพาะการคืนเงิน")
+        if self.delta == 0 and self.amount is None:
             raise ValueError("จำนวนต้องไม่เป็น 0")
-        return v
+        return self
 
     @field_validator("note")
     @classmethod
@@ -350,6 +356,7 @@ class LedgerOut(BaseModel):
     delta: Money
     reason: str
     attendance_id: int | None
+    amount: Money | None = None
     note: str | None
     created_by: int
     created_by_name: str | None = None
@@ -512,6 +519,150 @@ class SessionRosterOut(BaseModel):
     expected_count: int
     present_count: int
     missing_count: int
+
+
+
+# ---------- phase 4: money reports ----------
+class RevenueLine(BaseModel):
+    date: date
+    kind: Literal["sale", "fee", "refund"]
+    amount: float  # refunds are negative
+    student_id: int
+    student_code: str = ""
+    nickname: str = ""
+    course_name: str | None = None
+    teacher_name: str | None = None
+    ref_id: int  # enrollment / attendance / ledger id
+    note: str | None = None
+
+
+class RevenueGroup(BaseModel):
+    key: str
+    sales: float = 0
+    fees: float = 0
+    refunds: float = 0  # negative
+    net: float = 0
+    count: int = 0
+
+
+class RevenueOut(BaseModel):
+    start: date
+    end: date  # inclusive
+    sales: float
+    fees: float
+    refunds: float
+    net: float
+    by_day: list[RevenueGroup]
+    by_course: list[RevenueGroup]
+    by_teacher: list[RevenueGroup]
+    lines: list[RevenueLine]
+
+
+class PayLine(BaseModel):
+    date: date
+    kind: Literal["session", "private"]
+    label: str
+    start_time: str | None = None
+    end_time: str | None = None
+    students_present: int
+    hours: float
+    amount: float
+    session_id: int | None = None
+    attendance_id: int | None = None
+    note: str | None = None
+
+
+class PayAdjustmentIn(BaseModel):
+    teacher_id: int
+    year: int = Field(ge=2000, le=2100)
+    month: int = Field(ge=1, le=12)
+    amount: Decimal = Field(description="+ bonus / - deduction")
+    reason: str
+
+    @field_validator("amount")
+    @classmethod
+    def non_zero(cls, v: Decimal) -> Decimal:
+        if v == 0:
+            raise ValueError("จำนวนเงินต้องไม่เป็น 0")
+        return v
+
+    @field_validator("reason")
+    @classmethod
+    def reason_required(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("ต้องระบุเหตุผล")
+        return v
+
+
+class VoidIn(BaseModel):
+    reason: str
+
+    @field_validator("reason")
+    @classmethod
+    def reason_required(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("ต้องระบุเหตุผล")
+        return v
+
+
+class PayAdjustmentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    teacher_id: int
+    year: int
+    month: int
+    amount: Money
+    reason: str
+    created_by: int
+    created_by_name: str | None = None
+    created_at: UTCDateTime
+    voided_at: UTCDateTime | None
+    voided_by_name: str | None = None
+    void_reason: str | None
+
+
+class TeacherPayOut(BaseModel):
+    teacher_id: int
+    name: str
+    pay_type: str
+    pay_rate: float
+    sessions: int
+    hours: float
+    base: float
+    adjustments_total: float
+    total: float
+    lines: list[PayLine]
+    adjustments: list[PayAdjustmentOut]
+
+
+class PayReportOut(BaseModel):
+    year: int
+    month: int
+    until: date  # sessions after this date (not taught yet) are left out
+    teachers: list[TeacherPayOut]
+    total: float
+
+
+class MissingFeeOut(BaseModel):
+    attendance_id: int
+    attend_date: date
+    student_id: int
+    student_code: str
+    nickname: str
+    check_in_at: UTCDateTime | None
+    billable_hours: float | None
+
+
+class MoneySummaryOut(BaseModel):
+    year: int
+    month: int
+    sales: float
+    fees: float
+    refunds: float
+    net: float
+    teacher_pay: float
 
 
 ScanOut.model_rebuild()

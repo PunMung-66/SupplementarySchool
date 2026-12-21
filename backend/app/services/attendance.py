@@ -14,7 +14,8 @@ from .quota import QuotaService
 from .schedule import ScheduleService
 from ..timeutil import iso_utc, local_date, to_local, to_utc
 
-EDITABLE = ("status", "check_in_at", "check_out_at", "billable_hours", "note", "enrollment_id", "fee", "makeup_for_id")
+EDITABLE = ("status", "check_in_at", "check_out_at", "billable_hours", "note", "enrollment_id", "fee", "makeup_for_id",
+            "teacher_id")
 
 
 def round_half_hours(delta: timedelta) -> Decimal:
@@ -75,6 +76,10 @@ class AttendanceService:
     def _link(self, rec: Attendance) -> None:
         if self.schedule is not None:
             self.schedule.link(rec)
+
+    def _check_teacher(self, teacher_id: int) -> None:
+        if self.schedule is None or self.schedule.teachers.get(teacher_id) is None:
+            raise NotFound("ไม่พบครู")
 
     def _choose_package(self, student_id: int, day: date, now: datetime, exclude: set[int] = frozenset()):
         """Usable package for this visit. Prefers a package whose class has a session today
@@ -279,6 +284,9 @@ class AttendanceService:
             created_by=user_id, created_at=now,
         )
         self._link(rec)
+        if data.teacher_id is not None and rec.session_id is None:
+            self._check_teacher(data.teacher_id)
+            rec.teacher_id = data.teacher_id
         self.attendance.add(rec)
         self.attendance.flush()
         self.quota.sync_attendance(rec, user_id, now)
@@ -311,6 +319,11 @@ class AttendanceService:
             self.quota.check_belongs(new["enrollment_id"], rec.student_id)
         if new["enrollment_id"] != rec.enrollment_id:
             self._check_day_conflict(rec.student_id, rec.attend_date, new["enrollment_id"], rec.id)
+        if "teacher_id" in provided and new["teacher_id"] != rec.teacher_id:
+            if rec.session_id is not None and "enrollment_id" not in provided:
+                raise Invalid("รายการนี้ผูกกับคาบเรียนแล้ว ให้เปลี่ยนครูที่คาบเรียนแทน")
+            if new["teacher_id"] is not None:
+                self._check_teacher(new["teacher_id"])
         if new["makeup_for_id"] is not None and new["makeup_for_id"] != rec.makeup_for_id:
             self._validate_makeup(rec.student_id, new["makeup_for_id"], rec.id)
 

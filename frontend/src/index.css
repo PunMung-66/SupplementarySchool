@@ -14,6 +14,7 @@
 body { @apply bg-slate-50 text-slate-900 antialiased; }
 
 @media print {
-  .no-print { display: none !important; }
+  .no-print, .print-hide { display: none !important; }
+  .print-break { break-inside: avoid; }
   body { background: white; }
 }

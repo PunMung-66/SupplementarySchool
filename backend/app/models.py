@@ -175,6 +175,8 @@ class QuotaLedger(SQLModel, table=True):
     delta: Decimal = Field(sa_column=Column(Numeric(8, 2), nullable=False))
     reason: str = Field(max_length=16)  # LedgerReason
     attendance_id: int | None = Field(default=None, foreign_key="attendance.id", index=True)
+    # money returned to the customer (refund rows only); positive number, reduces revenue
+    amount: Decimal | None = Field(default=None, sa_column=Column(Numeric(10, 2), nullable=True))
     note: str | None = Field(default=None)
     created_by: int = Field(foreign_key="staff_users.id")
     created_at: datetime = Field(default_factory=utcnow)
@@ -246,3 +248,23 @@ class ClassSession(SQLModel, table=True):
     title: str | None = Field(default=None, max_length=128)  # for one-off sessions
     note: str | None = Field(default=None)
     created_at: datetime = Field(default_factory=utcnow)
+
+
+# ======================= Phase 4: money =======================
+class TeacherPayAdjustment(SQLModel, table=True):
+    """Manual bonus (+) / deduction (-) on a teacher's monthly pay. Never deleted: voided with who/when."""
+
+    __tablename__ = "teacher_pay_adjustments"
+    __table_args__ = (Index("ix_teacher_pay_adjustments_period", "year", "month"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    teacher_id: int = Field(foreign_key="teachers.id", index=True)
+    year: int
+    month: int
+    amount: Decimal = Field(sa_column=Column(Numeric(10, 2), nullable=False))
+    reason: str
+    created_by: int = Field(foreign_key="staff_users.id")
+    created_at: datetime = Field(default_factory=utcnow)
+    voided_at: datetime | None = Field(default=None)
+    voided_by: int | None = Field(default=None, foreign_key="staff_users.id")
+    void_reason: str | None = Field(default=None)

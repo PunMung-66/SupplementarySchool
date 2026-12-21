@@ -1,4 +1,4 @@
-# ระบบเช็คชื่อ รร.สอนพิเศษครูหมวย · KM Attendance (Phase 1–3)
+# ระบบเช็คชื่อ รร.สอนพิเศษครูหมวย · KM Attendance (Phase 1–4)
 
 ระบบสำหรับเจ้าหน้าที่ (staff/admin) ของโรงเรียนกวดวิชา: จัดการนักเรียน, ออก/พิมพ์บัตรนักเรียนที่มี QR,
 สแกนเช็คชื่อเข้า-ออกด้วยกล้องหรือเครื่องสแกน USB, เช็คชื่อแบบแมนนวล, แก้ไขเวลาพร้อมประวัติ และแดชบอร์ดปฏิทิน
@@ -40,6 +40,7 @@ FastAPI dependencies (`app/deps.py`), so they can be unit-tested with real or fa
 - Phase 1: `staff_users`, `students`, `student_cards`, `attendance`, `attendance_edits`
 - Phase 2: `courses`, `enrollments` (a package a student bought), `quota_ledger` (append-only quota movements)
 - Phase 3: `teachers`, `rooms`, `classes` (recurring weekly class), `class_sessions` (one lesson on one date)
+- Phase 4: `teacher_pay_adjustments` (bonus / deduction lines, voided never deleted); `quota_ledger.amount` (money returned on a refund)
 
 See `app/models.py`. All links are real foreign keys (migrations 0003/0004 rebuild the SQLite tables with `batch_alter_table`; existing rows are kept, see `test_upgrade_preserves_existing_rows`).
 
@@ -113,6 +114,22 @@ npm run build
 - **Teacher timetable** (`/timetable/:id`): weekly or monthly, prints A4 landscape (browser → Save as PDF).
 - **Teacher login:** a `teacher` user must be linked to a teacher (`POST /api/users` with `role: "teacher", teacher_id`). Teachers only see their own timetable; every other API returns 403.
 - Demo teachers (optional, not a migration): `python -m app.cli seed-demo` → หมวย, Ben, OTWO, โอม.
+
+## Phase 4: accounts and money / บัญชีผู้ใช้ รายได้ ค่าสอน
+- **Roles:** `admin` = owner: everything, incl. money reports and accounts. `staff`: attendance, students, courses, schedule; no money reports, no accounts. `teacher`: own timetable only. The last active admin cannot be disabled or demoted.
+- **บัญชีผู้ใช้** (`/users`, admin): create, disable, reset password, link a teacher account to a teacher.
+- **Revenue** (`/reports/revenue`, admin), cash basis, Bangkok dates:
+  - package sales = `price_paid`, on the Bangkok date of `purchased_at`;
+  - pay-per-visit fees = `attendance.fee` of visits without a package, on `attend_date`;
+  - refunds = ledger rows `refund` that carry an `amount` (enter it in "ปรับยอด → คืนเงิน" on the student page; quota change may be 0), negative.
+  - Grouped per day, per course and per teacher (teacher of the package's class; for fees the teacher of the visit). Unknown → "ไม่ระบุครู".
+- **Teacher pay** (`/reports/teacher-pay`, admin), per month, counted up to today:
+  - every session that is not cancelled, paid to the session's teacher (a substitute gets it), even if no student came (the count is shown);
+  - every present visit with a teacher but no session ("สอนเดี่ยว": choose the teacher in manual check-in / edit), hours = billable hours;
+  - `session` pay = lines × rate, `hour` pay = hours × rate; plus adjustments (bonus +, deduction −, reason required; void keeps who/when/why).
+- **Export:** each report → Excel (`.xlsx`, Thai text, one sheet per teacher for pay) and a print layout (browser → Save as PDF).
+- **Dashboard:** owner sees this month's revenue and teacher pay; everyone sees "ค่าเรียนรายครั้งที่ยังไม่ได้กรอก" (present, no package, no fee) and can enter the fee inline (logged as an edit).
+- LINE notifications are not done yet: they need a LINE Official Account and channel token.
 
 ## Deploy on the home server with Tailscale
 

@@ -296,8 +296,12 @@ class ScheduleService:
         """Point attendance.session_id / teacher_id at the student's session for that day (or clear)."""
         enr = self.enrollments.get(rec.enrollment_id) if rec.enrollment_id else None
         s = self.session_for(enr.class_id if enr else None, rec.attend_date)
-        rec.session_id = s.id if s else None
-        rec.teacher_id = s.teacher_id if s else None
+        if s is not None:
+            rec.session_id, rec.teacher_id = s.id, s.teacher_id
+        else:
+            if rec.session_id is not None:  # teacher came from the old session; a manual teacher is kept
+                rec.teacher_id = None
+            rec.session_id = None
 
     # ---------- roster: expected vs scanned ----------
     def roster(self, session_id: int, now: datetime) -> SessionRosterOut:

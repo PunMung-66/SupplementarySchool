@@ -193,7 +193,7 @@ class QuotaService:
     def adjust(self, enrollment_id: int, data: QuotaAdjustIn, user_id: int, now: datetime) -> Enrollment:
         enr = self.get(enrollment_id)
         self.enrollments.add_ledger(QuotaLedger(
-            enrollment_id=enr.id, delta=data.delta, reason=data.kind, note=data.note,
+            enrollment_id=enr.id, delta=data.delta, reason=data.kind, note=data.note, amount=data.amount,
             created_by=user_id, created_at=now,
         ))
         self.enrollments.commit()

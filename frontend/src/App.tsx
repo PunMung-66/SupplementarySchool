@@ -1,5 +1,5 @@
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
-import { BookOpen, CalendarClock, CalendarDays, CalendarRange, GraduationCap, LogOut, QrCode, Users } from "lucide-react";
+import { BookOpen, CalendarClock, CalendarDays, CalendarRange, GraduationCap, HandCoins, LogOut, QrCode, UserCog, Users, Wallet } from "lucide-react";
 import { AuthProvider, useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -14,6 +14,9 @@ import SchedulePage from "@/pages/SchedulePage";
 import TeachersPage from "@/pages/TeachersPage";
 import TimetablePage from "@/pages/TimetablePage";
 import TodayPage from "@/pages/TodayPage";
+import UsersPage from "@/pages/UsersPage";
+import RevenuePage from "@/pages/RevenuePage";
+import TeacherPayPage from "@/pages/TeacherPayPage";
 
 function Shell() {
   const { user, loading, logout } = useAuth();
@@ -33,6 +36,14 @@ function Shell() {
         { to: "/students", label: "นักเรียน", icon: Users },
         { to: "/courses", label: "คอร์ส", icon: BookOpen },
         { to: "/teachers", label: "ครู / ห้อง", icon: GraduationCap },
+        // money + accounts: owner only (the API enforces this too)
+        ...(user.role === "admin"
+          ? [
+              { to: "/reports/revenue", label: "รายได้", icon: Wallet },
+              { to: "/reports/teacher-pay", label: "ค่าสอน", icon: HandCoins },
+              { to: "/users", label: "บัญชีผู้ใช้", icon: UserCog },
+            ]
+          : []),
       ];
   return (
     <div className="min-h-screen">
@@ -72,6 +83,13 @@ function Shell() {
           <Route path="/teachers" element={<TeachersPage />} />
           <Route path="/timetable" element={<TimetablePage />} />
           <Route path="/timetable/:teacherId" element={<TimetablePage />} />
+          {user.role === "admin" && (
+            <>
+              <Route path="/reports/revenue" element={<RevenuePage />} />
+              <Route path="/reports/teacher-pay" element={<TeacherPayPage />} />
+              <Route path="/users" element={<UsersPage />} />
+            </>
+          )}
           <Route path="*" element={<Navigate to="/scan" replace />} />
         </Routes>
         )}

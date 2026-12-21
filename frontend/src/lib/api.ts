@@ -13,7 +13,7 @@ export interface Attendance {
   check_in_at: string | null; check_out_at: string | null; billable_hours: number | null; fee: number | null;
   note: string | null; created_by: number; created_at: string; forgot_checkout: boolean; edited: boolean;
   student_code: string | null; student_nickname: string | null; student_name: string | null;
-  enrollment_id: number | null; makeup_for_id: number | null;
+  enrollment_id: number | null; makeup_for_id: number | null; session_id: number | null; teacher_id: number | null;
   course_name: string | null; quota_unit: QuotaUnit | null; quota_remaining: number | null; quota_status: PackageStatus | null;
 }
 export interface ScanResult {
@@ -44,7 +44,7 @@ export interface Enrollment {
 export interface LedgerRow {
   id: number; enrollment_id: number; delta: number; reason: "purchase" | "attend" | "adjust" | "refund";
   attendance_id: number | null; note: string | null; created_by: number; created_by_name: string | null;
-  created_at: string; attend_date: string | null; balance: number;
+  created_at: string; attend_date: string | null; balance: number; amount: number | null;
 }
 
 export const UNIT_LABEL: Record<QuotaUnit, string> = { session: "ครั้ง", hour: "ชม." };
@@ -87,6 +87,40 @@ export const ROSTER_LABEL: Record<RosterStatus, { label: string; variant: "succe
   missing: { label: "ไม่มา", variant: "danger" },
 };
 
+export interface RevenueLine {
+  date: string; kind: "sale" | "fee" | "refund"; amount: number; student_id: number; student_code: string; nickname: string;
+  course_name: string | null; teacher_name: string | null; ref_id: number; note: string | null;
+}
+export interface RevenueGroup { key: string; sales: number; fees: number; refunds: number; net: number; count: number }
+export interface Revenue {
+  start: string; end: string; sales: number; fees: number; refunds: number; net: number;
+  by_day: RevenueGroup[]; by_course: RevenueGroup[]; by_teacher: RevenueGroup[]; lines: RevenueLine[];
+}
+export interface PayLine {
+  date: string; kind: "session" | "private"; label: string; start_time: string | null; end_time: string | null;
+  students_present: number; hours: number; amount: number; session_id: number | null; attendance_id: number | null; note: string | null;
+}
+export interface PayAdjustment {
+  id: number; teacher_id: number; year: number; month: number; amount: number; reason: string; created_by_name: string | null;
+  created_at: string; voided_at: string | null; voided_by_name: string | null; void_reason: string | null;
+}
+export interface TeacherPay {
+  teacher_id: number; name: string; pay_type: "hour" | "session"; pay_rate: number; sessions: number; hours: number;
+  base: number; adjustments_total: number; total: number; lines: PayLine[]; adjustments: PayAdjustment[];
+}
+export interface PayReport { year: number; month: number; until: string; teachers: TeacherPay[]; total: number }
+export interface MissingFee {
+  attendance_id: number; attend_date: string; student_id: number; student_code: string; nickname: string;
+  check_in_at: string | null; billable_hours: number | null;
+}
+export interface MoneySummary { year: number; month: number; sales: number; fees: number; refunds: number; net: number; teacher_pay: number }
+export const REVENUE_KIND: Record<RevenueLine["kind"], string> = { sale: "ขายแพ็กเกจ", fee: "ค่าเรียนรายครั้ง", refund: "คืนเงิน" };
+export const ROLE_LABEL: Record<Role, string> = { admin: "เจ้าของ / ผู้ดูแล", staff: "เจ้าหน้าที่", teacher: "ครู" };
+
+export function baht(n: number): string {
+  return n.toLocaleString("th-TH", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+}
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
@@ -122,5 +156,5 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
 export const STATUS_LABEL: Record<AttStatus, string> = { present: "มาเรียน", leave: "ลา", absent: "ขาด" };
 export const FIELD_LABEL: Record<string, string> = {
   status: "สถานะ", check_in_at: "เวลาเข้า", check_out_at: "เวลาออก", billable_hours: "ชั่วโมงที่คิด", note: "หมายเหตุ",
-  enrollment_id: "แพ็กเกจ", fee: "ค่าเรียน (รายครั้ง)", makeup_for_id: "ชดเชยของวันลา",
+  enrollment_id: "แพ็กเกจ", fee: "ค่าเรียน (รายครั้ง)", makeup_for_id: "ชดเชยของวันลา", teacher_id: "ครูผู้สอน",
 };

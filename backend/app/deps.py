@@ -14,6 +14,7 @@ from .repositories.attendance import AttendanceRepository
 from .repositories.cards import CardRepository
 from .repositories.courses import CourseRepository
 from .repositories.enrollments import EnrollmentRepository
+from .repositories.reports import ReportRepository
 from .repositories.schedule import ClassRepository, RoomRepository, SessionRepository, TeacherRepository
 from .repositories.students import StudentRepository
 from .repositories.users import UserRepository
@@ -25,6 +26,7 @@ from .services.courses import CourseService
 from .services.dashboard import DashboardService
 from .services.photo_storage import PhotoStorage
 from .services.quota import QuotaService
+from .services.reports import ReportService
 from .services.schedule import ResourceService, ScheduleService
 from .services.students import StudentService
 
@@ -126,6 +128,13 @@ CourseServiceDep = Annotated[CourseService, Depends(get_course_service)]
 QuotaServiceDep = Annotated[QuotaService, Depends(get_quota_service)]
 ResourceServiceDep = Annotated[ResourceService, Depends(get_resource_service)]
 ScheduleServiceDep = Annotated[ScheduleService, Depends(get_schedule_service)]
+
+
+def get_report_service(s: SessionDep, teachers: TeacherRepoDep, schedule: ScheduleServiceDep) -> ReportService:
+    return ReportService(ReportRepository(s), teachers, schedule)
+
+
+ReportServiceDep = Annotated[ReportService, Depends(get_report_service)]
 
 
 def get_attendance_service(att: AttendanceRepoDep, students: StudentRepoDep, cards: CardRepoDep,

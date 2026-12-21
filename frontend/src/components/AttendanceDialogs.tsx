@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api, FIELD_LABEL, fmtQuota, STATUS_LABEL, type AttStatus, type Attendance, type AttendanceEdit, type Enrollment, type Student } from "@/lib/api";
+import { api, FIELD_LABEL, fmtQuota, STATUS_LABEL, type AttStatus, type Attendance, type AttendanceEdit, type Enrollment, type Student, type Teacher } from "@/lib/api";
 import { fmtThaiDate, toLocalInput } from "@/lib/time";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select, Textarea } from "@/components/ui/input";
@@ -7,8 +7,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 
 /** Build the PATCH body: only fields that changed, plus the required reason. Exported for tests. */
 export function buildEditPayload(
-  rec: Pick<Attendance, "status" | "check_in_at" | "check_out_at" | "billable_hours" | "note"> & Partial<Pick<Attendance, "enrollment_id" | "fee">>,
-  form: { status: AttStatus; check_in: string; check_out: string; hours: string; note: string; enrollment?: string; fee?: string },
+  rec: Pick<Attendance, "status" | "check_in_at" | "check_out_at" | "billable_hours" | "note"> & Partial<Pick<Attendance, "enrollment_id" | "fee" | "teacher_id">>,
+  form: { status: AttStatus; check_in: string; check_out: string; hours: string; note: string; enrollment?: string; fee?: string; teacher?: string },
   reason: string,
 ): Record<string, unknown> {
   const body: Record<string, unknown> = { reason };
@@ -22,6 +22,7 @@ export function buildEditPayload(
     body.enrollment_id = form.enrollment === "" ? null : Number(form.enrollment);
   }
   if (form.fee !== undefined && form.fee !== (rec.fee == null ? "" : String(rec.fee))) body.fee = form.fee === "" ? null : Number(form.fee);
+  if (form.teacher !== undefined && form.teacher !== String(rec.teacher_id ?? "")) body.teacher_id = form.teacher === "" ? null : Number(form.teacher);
   return body;
 }
 
@@ -41,8 +42,10 @@ export function EditAttendanceDialog({ record, onClose, onSaved }: { record: Att
     note: record.note ?? "",
     enrollment: String(record.enrollment_id ?? ""),
     fee: record.fee == null ? "" : String(record.fee),
+    teacher: String(record.teacher_id ?? ""),
   });
   const [packages, setPackages] = useState<Enrollment[]>([]);
+  const teachers = useTeachers();
   const [reason, setReason] = useState("");
   const [history, setHistory] = useState<AttendanceEdit[]>([]);
   const [error, setError] = useState("");
@@ -107,6 +110,13 @@ export function EditAttendanceDialog({ record, onClose, onSaved }: { record: Att
           <Field label="ค่าเรียนรายครั้ง (บาท)">
             <Input type="number" min="0" value={form.fee} onChange={(e) => setForm({ ...form, fee: e.target.value })} />
           </Field>
+          {record.session_id == null ? (
+            <Field label="ครูผู้สอน (สอนเดี่ยว / ไม่มีในตาราง)">
+              <TeacherSelect teachers={teachers} value={form.teacher} onChange={(v) => setForm({ ...form, teacher: v })} />
+            </Field>
+          ) : (
+            <p className="self-end text-xs text-muted-foreground">ผูกกับคาบในตารางเรียนแล้ว (เปลี่ยนครูที่หน้าตารางเรียน)</p>
+          )}
           <Field label="หมายเหตุ" className="sm:col-span-2"><Input value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} /></Field>
           <Field label="เหตุผลในการแก้ไข *" className="sm:col-span-2">
             <Textarea value={reason} onChange={(e) => setReason(e.target.value)} placeholder="เช่น เด็กสแกนออกช้ากว่าเวลาเลิกจริง" />
@@ -149,6 +159,8 @@ export function ManualCheckinDialog({ defaultDate, onClose, onSaved }: { default
   const [packages, setPackages] = useState<Enrollment[]>([]);
   const [pkg, setPkg] = useState("auto");
   const [fee, setFee] = useState("");
+  const [teacher, setTeacher] = useState("");
+  const teachers = useTeachers();
   const [leaves, setLeaves] = useState<Attendance[]>([]);
   const [makeupFor, setMakeupFor] = useState("");
   const [error, setError] = useState("");
@@ -182,6 +194,7 @@ export function ManualCheckinDialog({ defaultDate, onClose, onSaved }: { default
           enrollment_id: pkg !== "auto" && pkg !== "none" ? Number(pkg) : null,
           no_package: pkg === "none",
           fee: fee === "" ? null : Number(fee),
+          teacher_id: teacher ? Number(teacher) : null,
           makeup_for_id: status === "present" && makeupFor ? Number(makeupFor) : null,
           check_in_at: status === "present" && cin ? `${day}T${cin}:00` : null,
           check_out_at: status === "present" && cout ? `${day}T${cout}:00` : null,
@@ -238,6 +251,7 @@ export function ManualCheckinDialog({ defaultDate, onClose, onSaved }: { default
               </Select>
             </Field>
             <Field label="ค่าเรียนรายครั้ง (บาท)"><Input type="number" min="0" value={fee} onChange={(e) => setFee(e.target.value)} placeholder="ถ้าจ่ายรายครั้ง" /></Field>
+            <Field label="ครูผู้สอน (ถ้าไม่มีในตารางเรียน)"><TeacherSelect teachers={teachers} value={teacher} onChange={setTeacher} /></Field>
           </div>
           {status === "present" && leaves.length > 0 && (
             <Field label="เป็นการเรียนชดเชยของวันลา">
@@ -256,5 +270,20 @@ export function ManualCheckinDialog({ defaultDate, onClose, onSaved }: { default
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function useTeachers(): Teacher[] {
+  const [teachers, setTeachers] = useState<Teacher[]>([]);
+  useEffect(() => { api<Teacher[]>("/api/teachers?active_only=true").then(setTeachers).catch(() => {}); }, []);
+  return teachers;
+}
+
+function TeacherSelect({ teachers, value, onChange }: { teachers: Teacher[]; value: string; onChange: (v: string) => void }) {
+  return (
+    <Select value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value="">- ตามตารางเรียน / ไม่ระบุ -</option>
+      {teachers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+    </Select>
   );
 }

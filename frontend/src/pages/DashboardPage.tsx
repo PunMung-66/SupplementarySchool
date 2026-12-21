@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, ClipboardEdit, Pencil, X } from "lucide-react";
 import { Link } from "react-router-dom";
-import { api, fmtQuota, STATUS_LABEL, type Attendance, type DayDetail, type Enrollment, type MonthSummary, type Student, type StudentMonth } from "@/lib/api";
+import { api, baht, fmtQuota, STATUS_LABEL, type MissingFee, type MoneySummary, type Attendance, type DayDetail, type Enrollment, type MonthSummary, type Student, type StudentMonth } from "@/lib/api";
 import { PackageBadge } from "@/components/PackageBadge";
 import { fmtThaiDate, fmtTime, hoursLabel, monthGrid, THAI_MONTHS, THAI_WEEKDAYS, todayBkk } from "@/lib/time";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,8 @@ import { Badge } from "@/components/ui/badge";
 import { Select } from "@/components/ui/input";
 import { Table, TBody, THead, Td, Th } from "@/components/ui/table";
 import { EditAttendanceDialog, ManualCheckinDialog } from "@/components/AttendanceDialogs";
+import { Input } from "@/components/ui/input";
+import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 
 export default function DashboardPage() {
@@ -25,6 +27,10 @@ export default function DashboardPage() {
   const [alerts, setAlerts] = useState<Enrollment[]>([]);
   const [editing, setEditing] = useState<Attendance | null>(null);
   const [manual, setManual] = useState(false);
+  const [missingFees, setMissingFees] = useState<MissingFee[]>([]);
+  const [money, setMoney] = useState<MoneySummary | null>(null);
+  const { user } = useAuth();
+  const isAdmin = user?.role === "admin";
 
   const reload = useCallback(async () => {
     const [m, d, f, a] = await Promise.all([
@@ -37,8 +43,10 @@ export default function DashboardPage() {
     setMonth(m);
     setDay(d);
     setForgotten(f);
+    setMissingFees(await api<MissingFee[]>("/api/attendance/missing-fees"));
+    if (isAdmin) setMoney(await api<MoneySummary>(`/api/reports/summary?year=${ym.y}&month=${ym.m}`));
     setStudentMonth(studentId ? await api<StudentMonth>(`/api/dashboard/student/${studentId}?year=${ym.y}&month=${ym.m}`) : null);
-  }, [ym, selectedDay, studentId]);
+  }, [ym, selectedDay, studentId, isAdmin]);
 
   useEffect(() => { void reload(); }, [reload]);
   useEffect(() => { api<Student[]>("/api/students").then(setStudents).catch(() => {}); }, []);
@@ -72,6 +80,22 @@ export default function DashboardPage() {
         <StatCard label={`รวมเดือน ${THAI_MONTHS[ym.m - 1]} (คน-ครั้ง)`} value={month?.total_present ?? 0} />
         <StatCard label="ลืมสแกนออก (รอแก้ไข)" value={forgotten.length} warn={forgotten.length > 0} />
       </div>
+
+      {isAdmin && money && (
+        <Card className="border-emerald-200 bg-emerald-50/50">
+          <CardContent className="flex flex-wrap items-center gap-x-8 gap-y-2 p-4 text-sm">
+            <div className="font-semibold">เงิน · {THAI_MONTHS[ym.m - 1]}</div>
+            <div>ขายแพ็กเกจ <b>{baht(money.sales)}</b></div>
+            <div>รายครั้ง <b>{baht(money.fees)}</b></div>
+            {money.refunds !== 0 && <div>คืนเงิน <b className="text-red-600">{baht(money.refunds)}</b></div>}
+            <div>รายได้สุทธิ <b className="text-lg">{baht(money.net)} ฿</b></div>
+            <div>ค่าสอนครู (ถึงวันนี้) <b>{baht(money.teacher_pay)} ฿</b></div>
+            <Link to="/reports/revenue" className="ml-auto text-primary hover:underline">ดูรายงาน →</Link>
+          </CardContent>
+        </Card>
+      )}
+
+      {missingFees.length > 0 && <MissingFeesCard items={missingFees} onSaved={() => void reload()} />}
 
       {studentMonth && (
         <Card className="border-primary/30 bg-primary/5">
@@ -232,5 +256,48 @@ function RecordsTable({ records, onEdit, showDate }: { records: Attendance[]; on
         {!records.length && <tr><Td colSpan={9} className="py-8 text-center text-muted-foreground">ไม่มีรายการ</Td></tr>}
       </TBody>
     </Table>
+  );
+}
+
+/** To-do: present without a package and without a fee. Enter the fee right here (audited like any edit). */
+function MissingFeesCard({ items, onSaved }: { items: MissingFee[]; onSaved: () => void }) {
+  const [fees, setFees] = useState<Record<number, string>>({});
+  const [error, setError] = useState("");
+  async function save(id: number) {
+    setError("");
+    try {
+      await api(`/api/attendance/${id}`, { method: "PATCH", json: { fee: Number(fees[id]), reason: "กรอกค่าเรียนรายครั้ง" } });
+      onSaved();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+  return (
+    <Card className="border-amber-300">
+      <CardHeader><CardTitle className="text-amber-700">💰 ค่าเรียนรายครั้งที่ยังไม่ได้กรอก ({items.length})</CardTitle></CardHeader>
+      <CardContent className="p-0">
+        {error && <p className="px-4 text-sm text-destructive">{error}</p>}
+        <Table>
+          <THead><tr><Th>วันที่</Th><Th>นักเรียน</Th><Th>เวลาเข้า</Th><Th>ชม.</Th><Th>ค่าเรียน (บาท)</Th></tr></THead>
+          <TBody>
+            {items.map((m) => (
+              <tr key={m.attendance_id}>
+                <Td>{fmtThaiDate(m.attend_date)}</Td>
+                <Td><Link to={`/students/${m.student_id}`} className="font-semibold hover:underline">{m.nickname}</Link> <span className="text-xs text-muted-foreground">{m.student_code}</span></Td>
+                <Td>{fmtTime(m.check_in_at)}</Td>
+                <Td>{m.billable_hours ?? "-"}</Td>
+                <Td>
+                  <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); void save(m.attendance_id); }}>
+                    <Input type="number" min="0" step="0.01" required className="h-8 w-28" value={fees[m.attendance_id] ?? ""}
+                      onChange={(e) => setFees({ ...fees, [m.attendance_id]: e.target.value })} aria-label={`ค่าเรียน ${m.nickname}`} />
+                    <Button size="sm" type="submit">บันทึก</Button>
+                  </form>
+                </Td>
+              </tr>
+            ))}
+          </TBody>
+        </Table>
+      </CardContent>
+    </Card>
   );
 }

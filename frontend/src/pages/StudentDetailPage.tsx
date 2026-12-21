@@ -213,6 +213,7 @@ function SellDialog({ studentId, onClose, onSaved }: { studentId: number; onClos
 function AdjustDialog({ pkg, onClose, onSaved }: { pkg: Enrollment; onClose: () => void; onSaved: () => void }) {
   const [delta, setDelta] = useState("");
   const [kind, setKind] = useState<"adjust" | "refund">("adjust");
+  const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
 
@@ -221,7 +222,9 @@ function AdjustDialog({ pkg, onClose, onSaved }: { pkg: Enrollment; onClose: () 
     if (!note.trim()) { setError("ต้องระบุเหตุผล"); return; }
     setError("");
     try {
-      await api(`/api/enrollments/${pkg.id}/adjust`, { method: "POST", json: { delta: Number(delta), kind, note } });
+      await api(`/api/enrollments/${pkg.id}/adjust`, { method: "POST", json: {
+        delta: Number(delta || 0), kind, note, amount: kind === "refund" && amount ? Number(amount) : null,
+      } });
       onSaved();
     } catch (err) {
       setError((err as Error).message);
@@ -237,7 +240,7 @@ function AdjustDialog({ pkg, onClose, onSaved }: { pkg: Enrollment; onClose: () 
         </DialogHeader>
         <form onSubmit={submit} className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
-            <Field label={`จำนวน (${UNIT_LABEL[pkg.quota_unit]}) *`}><Input type="number" step="0.5" value={delta} onChange={(e) => setDelta(e.target.value)} required placeholder="เช่น 2 หรือ -1" /></Field>
+            <Field label={`จำนวน (${UNIT_LABEL[pkg.quota_unit]}) *`}><Input type="number" step="0.5" value={delta} onChange={(e) => setDelta(e.target.value)} required={kind !== "refund"} placeholder={kind === "refund" ? "เช่น -2 (0 = ไม่ลดโควตา)" : "เช่น 2 หรือ -1"} /></Field>
             <Field label="ประเภท">
               <Select value={kind} onChange={(e) => setKind(e.target.value as "adjust" | "refund")}>
                 <option value="adjust">ปรับยอด</option>
@@ -245,6 +248,9 @@ function AdjustDialog({ pkg, onClose, onSaved }: { pkg: Enrollment; onClose: () 
               </Select>
             </Field>
           </div>
+          {kind === "refund" && (
+            <Field label="จำนวนเงินที่คืน (บาท)"><Input type="number" min="0" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="หักออกจากรายได้ในรายงาน" /></Field>
+          )}
           <Field label="เหตุผล *"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="เช่น แถมให้ 1 ครั้ง" /></Field>
           {error && <p className="text-sm text-destructive">{error}</p>}
           <div className="flex justify-end gap-2">
@@ -277,7 +283,7 @@ function LedgerDialog({ pkg, onClose }: { pkg: Enrollment; onClose: () => void }
                 <Td>{r.attend_date ? fmtThaiDate(r.attend_date) : "-"}</Td>
                 <Td className={`text-right font-mono ${r.delta < 0 ? "text-red-600" : "text-emerald-700"}`}>{r.delta > 0 ? "+" : ""}{r.delta}</Td>
                 <Td className="text-right font-mono">{r.balance}</Td>
-                <Td className="text-xs">{r.note}</Td>
+                <Td className="text-xs">{r.note}{r.amount != null && <span className="ml-1 font-semibold text-red-600">คืน {r.amount.toLocaleString("th-TH")} ฿</span>}</Td>
                 <Td className="text-xs">{r.created_by_name}</Td>
               </tr>
             ))}
