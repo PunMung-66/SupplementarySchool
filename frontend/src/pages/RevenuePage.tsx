@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { ChevronLeft, ChevronRight, FileSpreadsheet, Printer } from "lucide-react";
 import { api, baht, REVENUE_KIND, type Revenue, type RevenueGroup } from "@/lib/api";
 import { addDays, fmtThaiDate, THAI_MONTHS, todayBkk } from "@/lib/time";
@@ -14,7 +15,7 @@ function monthRange(ym: string): [string, string] {
   return [`${ym}-01`, addDays(next, -1)];
 }
 
-/** Revenue (admin only): package sales + pay-per-visit fees - refunds, per day or per month. */
+/** Money (admin only): cash received vs revenue earned from classes taken, teacher pay and profit. */
 export default function RevenuePage() {
   const [mode, setMode] = useState<"month" | "day">("month");
   const [ym, setYm] = useState(todayBkk().slice(0, 7));
@@ -65,19 +66,48 @@ export default function RevenuePage() {
       <h2 className="text-xl font-bold">รายได้ {title}</h2>
       {data && (
         <>
+          <div className="text-sm font-semibold text-muted-foreground">เงินรับเข้า (ตามวันที่รับเงิน)</div>
           <div className="grid gap-3 sm:grid-cols-4">
-            <Stat label="ขายแพ็กเกจ" value={data.sales} />
+            <Stat label="รับชำระค่าคอร์ส (รวมงวดผ่อน)" value={data.payments} />
             <Stat label="ค่าเรียนรายครั้ง" value={data.fees} />
             <Stat label="คืนเงิน" value={data.refunds} negative />
-            <Stat label="รวมสุทธิ" value={data.net} strong />
+            <Stat label="เงินรับสุทธิ" value={data.net} strong />
+          </div>
+          <div className="text-sm font-semibold text-muted-foreground">กำไร (ตามวันที่เรียนจริง: ชั่วโมง/ครั้งที่ใช้ × ราคาต่อหน่วย)</div>
+          <div className="grid gap-3 sm:grid-cols-4">
+            <Stat label="รายได้จากการเรียน" value={data.earned} />
+            <Stat label={`ค่าสอนครู (${data.hours} ชม.)`} value={data.teacher_pay ? -data.teacher_pay : 0} negative />
+            <Stat label="กำไร" value={data.profit} negative strong />
+            <Stat label="กำไรต่อชั่วโมงสอน" value={data.profit_per_hour ?? 0} negative />
           </div>
           <div className="grid gap-4 lg:grid-cols-2">
-            <GroupTable title="แยกตามคอร์ส" label="คอร์ส" groups={data.by_course} />
-            <GroupTable title="แยกตามครู (ครูประจำคลาสของแพ็กเกจ / ครูที่สอนรายครั้ง)" label="ครู" groups={data.by_teacher} />
+            <ProfitTable title="กำไรแยกตามคอร์ส" label="คอร์ส" groups={data.by_course} />
+            <ProfitTable title="กำไรแยกตามครู" label="ครู" groups={data.by_teacher} />
+            <GroupTable title="เงินรับแยกตามคอร์ส" label="คอร์ส" groups={data.by_course.filter((g) => g.count > 0)} />
+            <GroupTable title="เงินรับแยกตามครู (ครูประจำคลาสของแพ็กเกจ / ครูที่สอนรายครั้ง)" label="ครู" groups={data.by_teacher.filter((g) => g.count > 0)} />
           </div>
           {mode === "month" && (
-            <GroupTable title="รายวัน" label="วันที่" groups={data.by_day.filter((g) => g.count > 0)}
+            <GroupTable title="เงินรับรายวัน" label="วันที่" groups={data.by_day.filter((g) => g.count > 0)}
               fmtKey={(k) => fmtThaiDate(k)} empty="ไม่มีรายการในเดือนนี้" />
+          )}
+          {data.debtors.length > 0 && (
+            <Card>
+              <CardHeader><CardTitle className="text-base">ค้างชำระ (ณ ตอนนี้) · รวม {baht(data.outstanding)} ฿</CardTitle></CardHeader>
+              <CardContent className="p-0">
+                <Table>
+                  <THead><tr><Th>นักเรียน</Th><Th className="text-right">ค้างชำระ</Th><Th className="text-right">เรียนแล้วยังไม่จ่าย</Th></tr></THead>
+                  <TBody>
+                    {data.debtors.map((d) => (
+                      <tr key={d.student_id}>
+                        <Td><Link to={`/students/${d.student_id}`} className="text-primary hover:underline">{d.nickname}</Link> <span className="text-xs text-muted-foreground">{d.student_code}</span></Td>
+                        <Td className="text-right font-mono">{baht(d.outstanding)}</Td>
+                        <Td className={cn("text-right font-mono", d.uncovered_value > 0 && "text-red-600")}>{baht(d.uncovered_value)}</Td>
+                      </tr>
+                    ))}
+                  </TBody>
+                </Table>
+              </CardContent>
+            </Card>
           )}
           <Card className="print-break">
             <CardHeader><CardTitle>รายการทั้งหมด ({data.lines.length})</CardTitle></CardHeader>
@@ -126,18 +156,45 @@ function GroupTable({ title, label, groups, fmtKey, empty }: {
       <CardHeader><CardTitle className="text-base">{title}</CardTitle></CardHeader>
       <CardContent className="p-0">
         <Table>
-          <THead><tr><Th>{label}</Th><Th className="text-right">ขาย</Th><Th className="text-right">รายครั้ง</Th><Th className="text-right">คืนเงิน</Th><Th className="text-right">สุทธิ</Th></tr></THead>
+          <THead><tr><Th>{label}</Th><Th className="text-right">รับชำระ</Th><Th className="text-right">รายครั้ง</Th><Th className="text-right">คืนเงิน</Th><Th className="text-right">สุทธิ</Th></tr></THead>
           <TBody>
             {groups.map((g) => (
               <tr key={g.key}>
                 <Td>{fmtKey ? fmtKey(g.key) : g.key}</Td>
-                <Td className="text-right font-mono">{baht(g.sales)}</Td>
+                <Td className="text-right font-mono">{baht(g.payments)}</Td>
                 <Td className="text-right font-mono">{baht(g.fees)}</Td>
                 <Td className="text-right font-mono text-red-600">{g.refunds ? baht(g.refunds) : "0"}</Td>
                 <Td className="text-right font-mono font-semibold">{baht(g.net)}</Td>
               </tr>
             ))}
             {!groups.length && <tr><Td colSpan={5} className="py-4 text-center text-muted-foreground">{empty ?? "ไม่มีรายการ"}</Td></tr>}
+          </TBody>
+        </Table>
+      </CardContent>
+    </Card>
+  );
+}
+
+function ProfitTable({ title, label, groups }: { title: string; label: string; groups: RevenueGroup[] }) {
+  const rows = groups.filter((g) => g.earned || g.teacher_pay);
+  return (
+    <Card>
+      <CardHeader><CardTitle className="text-base">{title}</CardTitle></CardHeader>
+      <CardContent className="p-0">
+        <Table>
+          <THead><tr><Th>{label}</Th><Th className="text-right">รายได้เรียน</Th><Th className="text-right">ค่าสอน</Th><Th className="text-right">ชม.</Th><Th className="text-right">กำไร</Th><Th className="text-right">ต่อ ชม.</Th></tr></THead>
+          <TBody>
+            {rows.map((g) => (
+              <tr key={g.key}>
+                <Td>{g.key}</Td>
+                <Td className="text-right font-mono">{baht(g.earned)}</Td>
+                <Td className="text-right font-mono">{baht(g.teacher_pay)}</Td>
+                <Td className="text-right font-mono">{g.hours || "-"}</Td>
+                <Td className={cn("text-right font-mono font-semibold", g.profit < 0 && "text-red-600")}>{baht(g.profit)}</Td>
+                <Td className={cn("text-right font-mono", (g.profit_per_hour ?? 0) < 0 && "text-red-600")}>{g.profit_per_hour != null ? baht(g.profit_per_hour) : "-"}</Td>
+              </tr>
+            ))}
+            {!rows.length && <tr><Td colSpan={6} className="py-4 text-center text-muted-foreground">ไม่มีการเรียนในช่วงนี้</Td></tr>}
           </TBody>
         </Table>
       </CardContent>

@@ -41,6 +41,7 @@ FastAPI dependencies (`app/deps.py`), so they can be unit-tested with real or fa
 - Phase 2: `courses`, `enrollments` (a package a student bought), `quota_ledger` (append-only quota movements)
 - Phase 3: `teachers`, `rooms`, `classes` (recurring weekly class), `class_sessions` (one lesson on one date)
 - Phase 4: `teacher_pay_adjustments` (bonus / deduction lines, voided never deleted); `quota_ledger.amount` (money returned on a refund)
+- Phase 5: `payments` (money received per package, installments, voided never deleted); `enrollments.price_paid` renamed to `price` (agreed course price). Migration 0006 turns every existing package into one payment of its full price.
 
 See `app/models.py`. All links are real foreign keys (migrations 0003/0004 rebuild the SQLite tables with `batch_alter_table`; existing rows are kept, see `test_upgrade_preserves_existing_rows`).
 
@@ -119,16 +120,24 @@ npm run build
 - **Roles:** `admin` = owner: everything, incl. money reports and accounts. `staff`: attendance, students, courses, schedule; no money reports, no accounts. `teacher`: own timetable only. The last active admin cannot be disabled or demoted.
 - **บัญชีผู้ใช้** (`/users`, admin): create, disable, reset password, link a teacher account to a teacher.
 - **Revenue** (`/reports/revenue`, admin), cash basis, Bangkok dates:
-  - package sales = `price_paid`, on the Bangkok date of `purchased_at`;
+  - package payments (full or installments, not voided), on the Bangkok date of `paid_at`;
   - pay-per-visit fees = `attendance.fee` of visits without a package, on `attend_date`;
   - refunds = ledger rows `refund` that carry an `amount` (enter it in "ปรับยอด → คืนเงิน" on the student page; quota change may be 0), negative.
   - Grouped per day, per course and per teacher (teacher of the package's class; for fees the teacher of the visit). Unknown → "ไม่ระบุครู".
 - **Teacher pay** (`/reports/teacher-pay`, admin), per month, counted up to today:
-  - every session that is not cancelled, paid to the session's teacher (a substitute gets it), even if no student came (the count is shown);
+  - every session that is not cancelled and where at least one student was present, paid to the session's teacher (a substitute gets it). A session nobody attended (all absent / on leave / no record) is listed grey as "ไม่มีนักเรียน - ไม่คิดค่าสอน" and not paid. Staff mark "ขาด" / "ลา" per student on the คลาสวันนี้ page or in the session dialog;
   - every present visit with a teacher but no session ("สอนเดี่ยว": choose the teacher in manual check-in / edit), hours = billable hours;
   - `session` pay = lines × rate, `hour` pay = hours × rate; plus adjustments (bonus +, deduction −, reason required; void keeps who/when/why).
 - **Export:** each report → Excel (`.xlsx`, Thai text, one sheet per teacher for pay) and a print layout (browser → Save as PDF).
 - **Dashboard:** owner sees this month's revenue and teacher pay; everyone sees "ค่าเรียนรายครั้งที่ยังไม่ได้กรอก" (present, no package, no fee) and can enter the fee inline (logged as an edit).
+
+## Phase 5: installments and profit / ผ่อนชำระ กำไร
+- A package has an agreed **price**; money comes in as **payments** (sell dialog "จ่ายวันนี้", default = full price; later installments with "ชำระเงิน" on the student page). Status: จ่ายครบ / ผ่อนอยู่ / ยังไม่จ่าย, paid total, outstanding. Payments can't exceed the price. Only the owner can void a payment (reason kept).
+- **Unit price** = price ÷ quota (per hour for hour courses, per session for session courses). Money available (payments − refunds) ÷ unit price = paid units.
+- **Coverage (FIFO):** used classes are walked oldest first; each is "จ่ายแล้ว" until the paid units run out, a class can be "จ่ายบางส่วน", and the rest is "ยังไม่จ่าย". A later payment covers the oldest unpaid class first and the leftover carries (ทบ) to the next ones / future quota ("จ่ายล่วงหน้าเหลือ").
+- The scan screen shows a red warning when the class just used is not covered by payment. The dashboard and the student list show who owes money and who has taken classes not paid for yet.
+- **Revenue report** shows two things side by side: cash received (by payment date) and **earned revenue** (units used × unit price + pay-per-visit fees, by class date). **Profit** = earned − teacher pay for the same days, with profit per teaching hour, per course and per teacher. Monthly bonuses / deductions count when the whole month is in the range. Decimal maths, rounded to 2 dp for display only.
+
 - LINE notifications are not done yet: they need a LINE Official Account and channel token.
 
 ## Deploy on the home server with Tailscale

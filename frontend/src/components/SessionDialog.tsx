@@ -77,7 +77,7 @@ export function SessionDialog({ session, teachers, rooms, onClose, onSaved }: {
             <div className="mb-2 text-sm font-semibold">
               นักเรียน · ควรมา {roster.expected_count} · มาแล้ว {roster.present_count}{roster.missing_count > 0 && ` · ไม่มา ${roster.missing_count}`}
             </div>
-            <RosterList roster={roster} />
+            <RosterList roster={roster} onChanged={() => void api<SessionRoster>(`/api/schedule/sessions/${session.id}/roster`).then(setRoster)} />
           </div>
         )}
       </DialogContent>
@@ -85,7 +85,22 @@ export function SessionDialog({ session, teachers, rooms, onClose, onSaved }: {
   );
 }
 
-export function RosterList({ roster }: { roster: SessionRoster }) {
+/** Students of one session. With onChanged, staff can mark who did not come as absent / on leave
+ *  (a session where nobody was present is not paid to the teacher). */
+export function RosterList({ roster, onChanged }: { roster: SessionRoster; onChanged?: () => void }) {
+  const [busy, setBusy] = useState<number | null>(null);
+  async function mark(studentId: number, status: "absent" | "leave") {
+    setBusy(studentId);
+    try {
+      await api(`/api/schedule/sessions/${roster.session.id}/mark`, { method: "POST", json: { student_id: studentId, status } });
+      onChanged?.();
+    } catch (err) {
+      window.alert((err as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  }
+  const canMark = onChanged && roster.session.status !== "cancelled";
   if (!roster.students.length) return <p className="text-sm text-muted-foreground">ยังไม่มีนักเรียนในคลาสนี้ (กำหนดคลาสให้แพ็กเกจที่หน้านักเรียน)</p>;
   return (
     <ul className="grid gap-1.5 sm:grid-cols-2">
@@ -97,6 +112,12 @@ export function RosterList({ roster }: { roster: SessionRoster }) {
             <span className="flex items-center gap-2 text-xs">
               {s.check_in_at && <span>{fmtTime(s.check_in_at)}{s.check_out_at && `–${fmtTime(s.check_out_at)}`}</span>}
               <Badge variant={st.variant}>{st.label}</Badge>
+              {canMark && (s.status === "not_yet" || s.status === "missing") && (
+                <span className="print-hide flex gap-1">
+                  <Button size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={busy === s.student_id} onClick={() => void mark(s.student_id, "absent")}>ขาด</Button>
+                  <Button size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={busy === s.student_id} onClick={() => void mark(s.student_id, "leave")}>ลา</Button>
+                </span>
+              )}
             </span>
           </li>
         );

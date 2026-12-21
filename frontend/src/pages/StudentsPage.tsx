@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { IdCard, Pencil, Plus, Printer, Search } from "lucide-react";
-import { api, type Student } from "@/lib/api";
+import { api, baht, type Outstanding, type Student } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Field, Input, Select, Textarea } from "@/components/ui/input";
@@ -18,6 +18,10 @@ export default function StudentsPage() {
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [editing, setEditing] = useState<Student | "new" | null>(null);
   const [cardFor, setCardFor] = useState<Student | null>(null);
+  const [owing, setOwing] = useState<Map<number, Outstanding>>(new Map());
+  useEffect(() => {
+    api<Outstanding[]>("/api/payments/outstanding").then((xs) => setOwing(new Map(xs.map((x) => [x.student_id, x])))).catch(() => {});
+  }, []);
   const navigate = useNavigate();
 
   const load = useCallback(async () => {
@@ -70,7 +74,7 @@ export default function StudentsPage() {
                   <input type="checkbox" aria-label="เลือกทั้งหมด" checked={allSelected}
                     onChange={() => setSelected(allSelected ? new Set() : new Set(students.map((s) => s.id)))} />
                 </Th>
-                <Th>รหัส</Th><Th></Th><Th>ชื่อเล่น</Th><Th>ชื่อ-นามสกุล</Th><Th>ชั้น / โรงเรียน</Th><Th>ผู้ปกครอง</Th><Th>บัตร</Th><Th></Th>
+                <Th>รหัส</Th><Th></Th><Th>ชื่อเล่น</Th><Th>ชื่อ-นามสกุล</Th><Th>ชั้น / โรงเรียน</Th><Th>ผู้ปกครอง</Th><Th>ค่าคอร์ส</Th><Th>บัตร</Th><Th></Th>
               </tr>
             </THead>
             <TBody>
@@ -83,6 +87,7 @@ export default function StudentsPage() {
                   <Td>{s.first_name} {s.last_name}{s.status === "inactive" && <Badge variant="muted" className="ml-2">หยุดเรียน</Badge>}</Td>
                   <Td className="text-muted-foreground">{[s.grade, s.school].filter(Boolean).join(" · ") || "-"}</Td>
                   <Td className="text-muted-foreground">{[s.parent_name, s.parent_phone].filter(Boolean).join(" · ") || "-"}</Td>
+                  <Td><PayBadge o={owing.get(s.id)} /></Td>
                   <Td>{s.active_card ? <Badge variant="success">มีบัตร</Badge> : <Badge variant="warning">ยังไม่มี</Badge>}</Td>
                   <Td className="whitespace-nowrap text-right">
                     <Button size="sm" variant="ghost" onClick={() => setCardFor(s)}><IdCard className="h-4 w-4" />บัตร</Button>
@@ -90,7 +95,7 @@ export default function StudentsPage() {
                   </Td>
                 </tr>
               ))}
-              {!students.length && <tr><Td colSpan={9} className="py-10 text-center text-muted-foreground">ไม่พบนักเรียน</Td></tr>}
+              {!students.length && <tr><Td colSpan={10} className="py-10 text-center text-muted-foreground">ไม่พบนักเรียน</Td></tr>}
             </TBody>
           </Table>
         </CardContent>
@@ -214,5 +219,17 @@ function CardDialog({ student, onClose, onChanged }: { student: Student; onClose
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function PayBadge({ o }: { o: Outstanding | undefined }) {
+  if (!o) return <Badge variant="success">จ่ายครบ</Badge>;
+  const partial = o.packages.some((p) => p.pay_status === "partial");
+  return (
+    <div className="space-y-0.5">
+      <Badge variant={partial ? "warning" : "danger"}>{partial ? "ผ่อนอยู่" : "ยังไม่จ่าย"}</Badge>
+      <div className="text-xs text-muted-foreground">ค้าง {baht(o.outstanding)} ฿</div>
+      {o.uncovered_value > 0 && <div className="text-xs font-semibold text-red-600">เรียนแล้วยังไม่จ่าย {baht(o.uncovered_value)} ฿</div>}
+    </div>
   );
 }

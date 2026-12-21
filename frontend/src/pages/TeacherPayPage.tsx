@@ -75,13 +75,13 @@ export default function TeacherPayPage() {
               <THead><tr><Th>วันที่</Th><Th>คลาส</Th><Th>เวลา</Th><Th className="text-right">นักเรียนมา</Th><Th className="text-right">ชม.</Th><Th className="text-right">บาท</Th></tr></THead>
               <TBody>
                 {t.lines.map((ln) => (
-                  <tr key={`${ln.kind}-${ln.session_id ?? ln.attendance_id}`}>
+                  <tr key={`${ln.kind}-${ln.session_id ?? ln.attendance_id}`} className={cn(!ln.paid && "text-muted-foreground opacity-60")}>
                     <Td className="whitespace-nowrap">{fmtThaiDate(ln.date)}</Td>
                     <Td>{ln.label}{ln.note && <span className="ml-1 text-xs text-muted-foreground">({ln.note})</span>}</Td>
                     <Td>{ln.start_time ? `${ln.start_time}–${ln.end_time}` : "-"}</Td>
                     <Td className={cn("text-right", ln.students_present === 0 && "text-amber-600")}>{ln.students_present}</Td>
                     <Td className="text-right">{baht(ln.hours)}</Td>
-                    <Td className="text-right font-mono">{baht(ln.amount)}</Td>
+                    <Td className="text-right font-mono">{ln.paid ? baht(ln.amount) : "ไม่คิด"}</Td>
                   </tr>
                 ))}
                 {!t.lines.length && <tr><Td colSpan={6} className="text-center text-muted-foreground">ไม่มีคาบสอนในเดือนนี้</Td></tr>}

@@ -15,13 +15,15 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from ..errors import Invalid, NotFound
-from ..models import Attendance, AttendanceStatus, Course, Enrollment, LedgerReason, QuotaLedger, QuotaUnit
+from ..models import Attendance, AttendanceStatus, Course, Enrollment, LedgerReason, Payment, QuotaLedger, QuotaUnit
 from ..repositories.courses import CourseRepository
 from ..repositories.enrollments import EnrollmentRepository
+from ..repositories.payments import PaymentRepository
 from ..repositories.schedule import ClassRepository
 from ..repositories.students import StudentRepository
 from ..schemas import EnrollmentCreate, EnrollmentOut, EnrollmentUpdate, LedgerOut, QuotaAdjustIn
 from ..timeutil import local_date, local_tz, to_utc
+from .money import r2, summarize
 
 LOW_THRESHOLD = Decimal(2)
 ZERO = Decimal(0)
@@ -62,11 +64,12 @@ def _num(d: Decimal) -> float:
 
 class QuotaService:
     def __init__(self, enrollments: EnrollmentRepository, courses: CourseRepository, students: StudentRepository,
-                 classes: ClassRepository | None = None):
+                 classes: ClassRepository | None = None, payments: PaymentRepository | None = None):
         self.enrollments = enrollments
         self.courses = courses
         self.students = students
         self.classes = classes
+        self.payments = payments
 
     # ---------- reading ----------
     def get(self, enrollment_id: int) -> Enrollment:
@@ -80,6 +83,10 @@ class QuotaService:
         remaining = self.enrollments.remaining_for({e.id for e in items})
         students = self.students.by_ids({e.student_id for e in items})
         classes = self.classes.by_ids({e.class_id for e in items if e.class_id}) if self.classes else {}
+        ids = {e.id for e in items}
+        paid = self.payments.paid_totals(ids) if self.payments else {}
+        refunded = self.payments.refunded_totals(ids) if self.payments else {}
+        used = self.payments.used_units(ids) if self.payments else {}
         out = []
         for e in items:
             c, rem = courses[e.course_id], remaining.get(e.id, ZERO)
@@ -91,6 +98,11 @@ class QuotaService:
                 o.student_code, o.student_nickname = s.student_code, s.nickname
             if cls := classes.get(e.class_id):
                 o.class_label = f"{cls.name or c.name} ({['จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส', 'อา'][cls.weekday]} {cls.start_time:%H:%M})"
+            if self.payments is not None:
+                ps = summarize(e.price, e.quota_total, paid.get(e.id, ZERO), refunded.get(e.id, ZERO), used.get(e.id, ZERO))
+                o.unit_price, o.paid_total, o.refunded, o.outstanding = r2(ps.unit_price), r2(ps.paid_total), r2(ps.refunded), r2(ps.outstanding)
+                o.pay_status, o.paid_units = ps.status, float(round(ps.paid_units, 2))
+                o.uncovered_units, o.uncovered_value = float(round(ps.uncovered_units, 2)), r2(ps.uncovered_value)
             out.append(o)
         return out
 
@@ -163,7 +175,7 @@ class QuotaService:
         quota = Decimal(data.quota_total if data.quota_total is not None else course.quota_amount)
         enr = Enrollment(
             student_id=student_id, course_id=course.id, quota_total=quota,
-            price_paid=data.price_paid if data.price_paid is not None else course.price,
+            price=data.price if data.price is not None else course.price,
             purchased_at=purchased, expires_at=expires, note=data.note, class_id=data.class_id,
             created_by=user_id, created_at=now,
         )
@@ -173,6 +185,13 @@ class QuotaService:
             enrollment_id=enr.id, delta=quota, reason=LedgerReason.purchase.value,
             note=f"ซื้อแพ็กเกจ {course.name}", created_by=user_id, created_at=now,
         ))
+        paid_now = Decimal(enr.price) if data.paid_now is None else min(Decimal(data.paid_now), Decimal(enr.price))
+        if paid_now > 0 and self.payments is not None:
+            self.payments.add(Payment(
+                enrollment_id=enr.id, amount=paid_now.quantize(Decimal("0.01")), paid_at=purchased,
+                method=data.payment_method, note="ชำระตอนซื้อแพ็กเกจ" if paid_now >= Decimal(enr.price) else "ชำระงวดแรก",
+                received_by=user_id, created_at=now,
+            ))
         return self.enrollments.save(enr)
 
     def _check_class(self, class_id: int | None) -> None:

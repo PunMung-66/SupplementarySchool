@@ -41,7 +41,7 @@ export default function TodayPage() {
                 </span>
               </div>
               {r.session.conflicts.map((c) => <div key={c} className="rounded bg-red-50 px-2 py-1 text-xs text-red-700">⚠ {c}</div>)}
-              <RosterList roster={r} />
+              <RosterList roster={r} onChanged={() => void load()} />
             </CardContent>
           </Card>
         ))}

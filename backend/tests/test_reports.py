@@ -61,7 +61,7 @@ def test_revenue_sales_fees_refunds_and_bangkok_boundaries(client, clock, make_s
     sell(s["id"], eng["id"])
     # 1 Dec 00:30 Bangkok = 30 Nov 17:30 UTC -> December, even though the UTC date is 30 Nov
     clock.set(2026, 11, 30, 17, 30)
-    e = sell(s["id"], math["id"], class_id=c["id"], price_paid=2800)
+    e = sell(s["id"], math["id"], class_id=c["id"], price=2800)
     clock.set(2026, 12, 21, 3, 0)
     # pay-per-visit with a fee, and one without (counted in the to-do list instead)
     client.post("/api/attendance", json={"student_id": s["id"], "attend_date": "2026-12-05", "no_package": True,
@@ -72,12 +72,13 @@ def test_revenue_sales_fees_refunds_and_bangkok_boundaries(client, clock, make_s
     assert r.status_code == 200, r.text
 
     nov = revenue(client, "2026-11-01", "2026-11-30")
-    assert (nov["sales"], nov["net"]) == (2000, 2000)
+    assert (nov["payments"], nov["net"]) == (2000, 2000)
     dec = revenue(client, "2026-12-01", "2026-12-31")
-    assert (dec["sales"], dec["fees"], dec["refunds"], dec["net"]) == (2800, 350, -560, 2590)
+    assert (dec["payments"], dec["fees"], dec["refunds"], dec["net"]) == (2800, 350, -560, 2590)
+    assert dec["earned"] == 350 and dec["outstanding"] == 0
     assert len(dec["by_day"]) == 31
     day1 = next(d for d in dec["by_day"] if d["key"] == "2026-12-01")
-    assert day1["sales"] == 2800
+    assert day1["payments"] == 2800
     by_teacher = {g["key"]: g for g in dec["by_teacher"]}
     assert by_teacher["หมวย"]["net"] == 2240 and by_teacher["ไม่ระบุครู"]["fees"] == 350
     by_course = {g["key"]: g["net"] for g in dec["by_course"]}
@@ -117,6 +118,10 @@ def test_pay_hour_vs_session_cancel_and_substitute(client, clock, teacher, make_
     client.patch(f"/api/schedule/sessions/{by_date['2026-12-14']['id']}", json={"teacher_id": per_session["id"]})
     clock.set(2026, 12, 21, 9, 0)  # Monday 16:00 Bangkok
     client.post("/api/scan", json={"qr_token": token})
+    # the student also came on 14 Dec (substitute session)
+    r = client.post("/api/attendance", json={"student_id": s["id"], "attend_date": "2026-12-14",
+                                             "check_in_at": "2026-12-14T16:00", "check_out_at": "2026-12-14T18:00"})
+    assert r.status_code == 201, r.text
 
     p = pay(client)
     ben, otwo = p["Ben"], p["OTWO"]
@@ -124,8 +129,32 @@ def test_pay_hour_vs_session_cancel_and_substitute(client, clock, teacher, make_
     assert ben["lines"][0]["students_present"] == 1
     assert (ben["hours"], ben["total"]) == (2, 800)
     assert sorted(ln["date"] for ln in otwo["lines"]) == ["2026-12-02", "2026-12-09", "2026-12-14", "2026-12-16"]
-    assert otwo["total"] == 2000  # 4 sessions x 500, whatever their length
-    assert next(ln for ln in otwo["lines"] if ln["date"] == "2026-12-14")["hours"] == 2
+    # Wednesday class has no students -> listed but not paid; the substitute session is paid per session
+    sub = next(ln for ln in otwo["lines"] if ln["date"] == "2026-12-14")
+    assert sub["paid"] and sub["hours"] == 2 and sub["amount"] == 500
+    empty = [ln for ln in otwo["lines"] if not ln["paid"]]
+    assert len(empty) == 3 and all(ln["amount"] == 0 and "ไม่มีนักเรียน" in ln["note"] for ln in empty)
+    assert (otwo["sessions"], otwo["total"]) == (1, 500)
+
+
+def test_session_with_only_absent_students_is_not_paid(client, clock, teacher, make_class, make_course, make_student, sell):
+    t = teacher("Ben", pay_type="session", pay_rate=500)
+    course = make_course()
+    c = make_class(t["id"], course_id=course["id"])
+    a, b = make_student(nickname="เอ"), make_student(nickname="บี")
+    for st in (a, b):
+        sell(st["id"], course["id"], class_id=c["id"])
+    sess = client.get("/api/schedule/sessions", params={"start": "2026-12-14", "end": "2026-12-14"}).json()[0]
+    clock.set(2026, 12, 21, 3, 0)
+    r = client.post(f"/api/schedule/sessions/{sess['id']}/mark", json={"student_id": a["id"], "status": "absent"})
+    assert r.status_code == 201, r.text
+    assert client.post(f"/api/schedule/sessions/{sess['id']}/mark", json={"student_id": b["id"], "status": "leave"}).status_code == 201
+    # marking the same student twice is refused (edit the record instead)
+    assert client.post(f"/api/schedule/sessions/{sess['id']}/mark", json={"student_id": a["id"], "status": "leave"}).status_code == 409
+    roster = client.get(f"/api/schedule/sessions/{sess['id']}/roster").json()
+    assert {x["nickname"]: x["status"] for x in roster["students"]} == {"เอ": "absent", "บี": "leave"}
+    line = next(ln for ln in pay(client)["Ben"]["lines"] if ln["date"] == "2026-12-14")
+    assert not line["paid"] and line["amount"] == 0 and line["students_present"] == 0
 
 
 def test_pay_counts_private_lessons_and_month_boundary(client, clock, teacher, make_student):
@@ -179,7 +208,7 @@ def test_excel_exports_open_with_thai(client, clock, teacher, make_class, make_s
     r = client.get("/api/reports/revenue.xlsx", params={"start": "2026-12-01", "end": "2026-12-31"})
     assert r.status_code == 200 and "spreadsheetml" in r.headers["content-type"]
     wb = load_workbook(BytesIO(r.content))
-    assert wb.sheetnames == ["สรุป", "รายวัน", "รายคอร์ส", "รายครู", "รายการ"]
+    assert wb.sheetnames == ["สรุป", "รายวัน", "รายคอร์ส", "รายครู", "ค้างชำระ", "รายการ"]
     assert any(c.value == "คณิต ม.2" for row in wb["รายการ"].iter_rows() for c in row)
     r = client.get("/api/reports/teacher-pay.xlsx", params={"year": 2026, "month": 12})
     wb = load_workbook(BytesIO(r.content))

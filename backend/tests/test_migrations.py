@@ -88,6 +88,10 @@ def test_upgrade_preserves_existing_rows(tmp_path):
         assert c.execute(text("SELECT COUNT(*) FROM attendance_edits")).scalar() == 1
         assert c.execute(text("SELECT COUNT(*) FROM quota_ledger")).scalar() == 1
         assert c.execute(text("PRAGMA foreign_key_check")).all() == []
+        # 0006: price_paid -> price, and the old package becomes one payment of its full price
+        assert c.execute(text("SELECT price FROM enrollments WHERE id = 1")).scalar() == 3000
+        pay = c.execute(text("SELECT enrollment_id, amount, received_by, voided_at FROM payments")).all()
+        assert [tuple(r) for r in pay] == [(1, 3000, 1, None)]
     fks = {(tuple(f["constrained_columns"]), f["referred_table"]) for f in inspect(eng).get_foreign_keys("attendance")}
     assert (("enrollment_id",), "enrollments") in fks and (("makeup_for_id",), "attendance") in fks
     eng.dispose()

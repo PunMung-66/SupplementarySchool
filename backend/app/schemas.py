@@ -291,7 +291,9 @@ class CourseOut(BaseModel):
 
 class EnrollmentCreate(BaseModel):
     course_id: int
-    price_paid: Decimal | None = Field(default=None, ge=0)  # default: course price
+    price: Decimal | None = Field(default=None, ge=0)  # agreed price; default: course price
+    paid_now: Decimal | None = Field(default=None, ge=0)  # paid at sale; default: full price, 0 = nothing yet
+    payment_method: Literal["cash", "transfer", "other"] | None = None
     quota_total: Decimal | None = Field(default=None, gt=0)  # default: course quota
     purchased_at: datetime | None = None  # naive = Bangkok; default now
     note: str | None = None
@@ -309,7 +311,7 @@ class EnrollmentOut(BaseModel):
     student_id: int
     course_id: int
     quota_total: Money
-    price_paid: Money
+    price: Money
     purchased_at: UTCDateTime
     expires_at: UTCDateTime | None
     note: str | None
@@ -324,6 +326,15 @@ class EnrollmentOut(BaseModel):
     status: Literal["active", "low", "used_up", "expired"] = "active"
     student_code: str | None = None
     student_nickname: str | None = None
+    # payment (computed from payments / refunds / usage)
+    unit_price: float = 0
+    paid_total: float = 0
+    refunded: float = 0
+    outstanding: float = 0
+    pay_status: Literal["paid", "partial", "unpaid"] = "paid"
+    paid_units: float = 0  # units covered by money received
+    uncovered_units: float = 0  # used but not paid for yet
+    uncovered_value: float = 0
 
 
 class QuotaAdjustIn(BaseModel):
@@ -493,6 +504,13 @@ class SessionOut(BaseModel):
     conflicts: list[str] = []
 
 
+class SessionMarkIn(BaseModel):
+    """Mark that a student did not attend this session."""
+    student_id: int
+    status: Literal["absent", "leave"]
+    note: str | None = None
+
+
 class GenerateIn(BaseModel):
     start: date
     end: date
@@ -525,7 +543,7 @@ class SessionRosterOut(BaseModel):
 # ---------- phase 4: money reports ----------
 class RevenueLine(BaseModel):
     date: date
-    kind: Literal["sale", "fee", "refund"]
+    kind: Literal["payment", "fee", "refund"]
     amount: float  # refunds are negative
     student_id: int
     student_code: str = ""
@@ -538,30 +556,45 @@ class RevenueLine(BaseModel):
 
 class RevenueGroup(BaseModel):
     key: str
-    sales: float = 0
+    # cash received
+    payments: float = 0
     fees: float = 0
     refunds: float = 0  # negative
     net: float = 0
     count: int = 0
+    # earned = value of classes taken (package units x unit price + pay-per-visit fees)
+    earned: float = 0
+    teacher_pay: float = 0
+    hours: float = 0  # hours taught (paid sessions)
+    profit: float = 0  # earned - teacher pay
+    profit_per_hour: float | None = None
 
 
 class RevenueOut(BaseModel):
     start: date
     end: date  # inclusive
-    sales: float
+    payments: float
     fees: float
     refunds: float
     net: float
+    earned: float
+    teacher_pay: float
+    hours: float
+    profit: float
+    profit_per_hour: float | None
+    outstanding: float  # all packages, now
     by_day: list[RevenueGroup]
     by_course: list[RevenueGroup]
     by_teacher: list[RevenueGroup]
     lines: list[RevenueLine]
+    debtors: list["OutstandingOut"] = []
 
 
 class PayLine(BaseModel):
     date: date
     kind: Literal["session", "private"]
     label: str
+    course_name: str | None = None
     start_time: str | None = None
     end_time: str | None = None
     students_present: int
@@ -570,6 +603,7 @@ class PayLine(BaseModel):
     session_id: int | None = None
     attendance_id: int | None = None
     note: str | None = None
+    paid: bool = True  # False: nobody attended -> not paid
 
 
 class PayAdjustmentIn(BaseModel):
@@ -658,11 +692,67 @@ class MissingFeeOut(BaseModel):
 class MoneySummaryOut(BaseModel):
     year: int
     month: int
-    sales: float
+    payments: float
     fees: float
     refunds: float
     net: float
+    earned: float
     teacher_pay: float
+    profit: float
+    outstanding: float
+
+
+
+
+# ---------- payments / installments ----------
+class PaymentIn(BaseModel):
+    amount: Decimal = Field(gt=0)
+    paid_at: datetime | None = None  # naive = Bangkok; default now
+    method: Literal["cash", "transfer", "other"] | None = None
+    note: str | None = None
+
+
+class PaymentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    enrollment_id: int
+    amount: Money
+    paid_at: UTCDateTime
+    method: str | None
+    note: str | None
+    received_by: int
+    received_by_name: str | None = None
+    created_at: UTCDateTime
+    voided_at: UTCDateTime | None
+    voided_by_name: str | None = None
+    void_reason: str | None
+
+
+class UsageCoverage(BaseModel):
+    attendance_id: int
+    attend_date: date
+    units: float
+    cumulative: float
+    value: float
+    covered_units: float
+    state: Literal["paid", "partial", "unpaid"]
+
+
+class CoverageOut(BaseModel):
+    enrollment: EnrollmentOut
+    payments: list[PaymentOut]
+    usage: list[UsageCoverage]
+    prepaid_units: float  # paid for but not used yet
+
+
+class OutstandingOut(BaseModel):
+    student_id: int
+    student_code: str
+    nickname: str
+    outstanding: float  # still to pay on packages
+    uncovered_value: float  # value of classes already taken but not paid
+    packages: list[EnrollmentOut]
 
 
 ScanOut.model_rebuild()
+RevenueOut.model_rebuild()

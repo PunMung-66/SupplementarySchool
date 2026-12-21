@@ -139,6 +139,8 @@ class AttendanceService:
             "used_up": [f"โควตาหมดแล้ว (คงเหลือ {rem} {unit})"],
             "expired": ["แพ็กเกจหมดอายุแล้ว"],
         }.get(pkg.status, [])
+        if pkg.uncovered_units > 0:  # FIFO: the newest class is the first one not covered by payment
+            warn.append(f"ครั้งนี้ยังไม่ได้ชำระเงิน (ใช้เกินยอดที่จ่าย {pkg.uncovered_units:g} {unit} · ค้าง {pkg.outstanding:,.0f} บาท)")
         return pkg, warn
 
     def get(self, attendance_id: int) -> Attendance:
@@ -291,6 +293,22 @@ class AttendanceService:
         self.attendance.flush()
         self.quota.sync_attendance(rec, user_id, now)
         return self.attendance.save(rec)
+
+    def mark_for_session(self, session_id: int, student_id: int, status: str, note: str | None,
+                         user_id: int, now: datetime) -> Attendance:
+        """Record that a student did not attend a session (absent / leave), using their package for that class."""
+        if self.schedule is None:
+            raise Invalid("ระบบตารางเรียนไม่พร้อมใช้งาน")
+        s = self.schedule.get_session(session_id)
+        enr = self.schedule.enrollment_for(s, student_id)
+        rec = self.manual_checkin(ManualAttendanceIn(
+            student_id=student_id, attend_date=s.session_date, status=status, note=note,
+            enrollment_id=enr.id if enr else None, no_package=enr is None,
+        ), user_id, now)
+        if rec.session_id != s.id:  # one-off session, or package not tied to the class
+            rec.session_id, rec.teacher_id = s.id, s.teacher_id
+            rec = self.attendance.save(rec)
+        return rec
 
     def makeup_candidates(self, student_id: int) -> list[Attendance]:
         if self.students.get(student_id) is None:

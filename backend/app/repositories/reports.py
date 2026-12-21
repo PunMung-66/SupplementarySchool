@@ -1,12 +1,13 @@
 """Read-only queries for the money reports (plus the pay adjustment table)."""
 
 from datetime import date, datetime
+from decimal import Decimal
 
 from sqlalchemy import func
 from sqlmodel import col, select
 
 from ..models import (
-    Attendance, AttendanceStatus, ClassSession, Course, Enrollment, LedgerReason, QuotaLedger, SchoolClass,
+    Attendance, AttendanceStatus, ClassSession, Course, Enrollment, LedgerReason, Payment, QuotaLedger, SchoolClass,
     SessionStatus, StaffUser, Student, Teacher, TeacherPayAdjustment,
 )
 from .base import BaseRepository
@@ -80,15 +81,47 @@ class ReportRepository(BaseRepository[TeacherPayAdjustment]):
         ).all()
         return {sid: n for sid, n in rows}
 
-    def private_lessons(self, start: date, end: date) -> list[tuple[Attendance, Student]]:
+    def private_lessons(self, start: date, end: date) -> list[tuple[Attendance, Student, str | None]]:
         """Attendance with a teacher but no scheduled session (e.g. one-to-one lessons)."""
         stmt = (
-            select(Attendance, Student)
+            select(Attendance, Student, Course.name)
             .join(Student, Student.id == Attendance.student_id)
+            .outerjoin(Enrollment, Enrollment.id == Attendance.enrollment_id)
+            .outerjoin(Course, Course.id == Enrollment.course_id)
             .where(Attendance.attend_date >= start, Attendance.attend_date <= end,
                    col(Attendance.teacher_id).is_not(None), col(Attendance.session_id).is_(None),
                    Attendance.status == AttendanceStatus.present.value)
             .order_by(Attendance.attend_date, Attendance.id)
+        )
+        return list(self.session.exec(stmt).all())
+
+    def earned_rows(self, start: date, end: date) -> list[tuple[Attendance, Enrollment, Course, Student, int | None, Decimal]]:
+        """Package units used by attendance dated in [start, end] (net of corrections), one row per attendance."""
+        units = func.sum(QuotaLedger.delta)
+        stmt = (
+            select(Attendance, Enrollment, Course, Student, SchoolClass.teacher_id, units)
+            .join(Attendance, Attendance.id == QuotaLedger.attendance_id)
+            .join(Enrollment, Enrollment.id == QuotaLedger.enrollment_id)
+            .join(Course, Course.id == Enrollment.course_id)
+            .join(Student, Student.id == Attendance.student_id)
+            .outerjoin(SchoolClass, SchoolClass.id == Enrollment.class_id)
+            .where(QuotaLedger.reason == LedgerReason.attend.value,
+                   Attendance.attend_date >= start, Attendance.attend_date <= end)
+            .group_by(Attendance.id, Enrollment.id, Course.id, Student.id, SchoolClass.teacher_id)
+            .order_by(Attendance.attend_date, Attendance.id)
+        )
+        return [(a, e, c, s, t, -Decimal(str(u or 0))) for a, e, c, s, t, u in self.session.exec(stmt).all()
+                if Decimal(str(u or 0)) != 0]
+
+    def payments_between(self, start: datetime, end: datetime) -> list[tuple[Payment, Enrollment, Student, Course, int | None]]:
+        stmt = (
+            select(Payment, Enrollment, Student, Course, SchoolClass.teacher_id)
+            .join(Enrollment, Enrollment.id == Payment.enrollment_id)
+            .join(Student, Student.id == Enrollment.student_id)
+            .join(Course, Course.id == Enrollment.course_id)
+            .outerjoin(SchoolClass, SchoolClass.id == Enrollment.class_id)
+            .where(Payment.paid_at >= start, Payment.paid_at < end, col(Payment.voided_at).is_(None))
+            .order_by(Payment.paid_at, Payment.id)
         )
         return list(self.session.exec(stmt).all())
 

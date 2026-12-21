@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, ClipboardEdit, Pencil, X } from "lucide-react";
 import { Link } from "react-router-dom";
-import { api, baht, fmtQuota, STATUS_LABEL, type MissingFee, type MoneySummary, type Attendance, type DayDetail, type Enrollment, type MonthSummary, type Student, type StudentMonth } from "@/lib/api";
+import { api, baht, fmtQuota, STATUS_LABEL, type MissingFee, type MoneySummary, type Outstanding, type Attendance, type DayDetail, type Enrollment, type MonthSummary, type Student, type StudentMonth } from "@/lib/api";
 import { PackageBadge } from "@/components/PackageBadge";
 import { fmtThaiDate, fmtTime, hoursLabel, monthGrid, THAI_MONTHS, THAI_WEEKDAYS, todayBkk } from "@/lib/time";
 import { Button } from "@/components/ui/button";
@@ -29,6 +29,7 @@ export default function DashboardPage() {
   const [manual, setManual] = useState(false);
   const [missingFees, setMissingFees] = useState<MissingFee[]>([]);
   const [money, setMoney] = useState<MoneySummary | null>(null);
+  const [owing, setOwing] = useState<Outstanding[]>([]);
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
 
@@ -44,6 +45,7 @@ export default function DashboardPage() {
     setDay(d);
     setForgotten(f);
     setMissingFees(await api<MissingFee[]>("/api/attendance/missing-fees"));
+    setOwing(await api<Outstanding[]>("/api/payments/outstanding"));
     if (isAdmin) setMoney(await api<MoneySummary>(`/api/reports/summary?year=${ym.y}&month=${ym.m}`));
     setStudentMonth(studentId ? await api<StudentMonth>(`/api/dashboard/student/${studentId}?year=${ym.y}&month=${ym.m}`) : null);
   }, [ym, selectedDay, studentId, isAdmin]);
@@ -85,17 +87,18 @@ export default function DashboardPage() {
         <Card className="border-emerald-200 bg-emerald-50/50">
           <CardContent className="flex flex-wrap items-center gap-x-8 gap-y-2 p-4 text-sm">
             <div className="font-semibold">เงิน · {THAI_MONTHS[ym.m - 1]}</div>
-            <div>ขายแพ็กเกจ <b>{baht(money.sales)}</b></div>
-            <div>รายครั้ง <b>{baht(money.fees)}</b></div>
-            {money.refunds !== 0 && <div>คืนเงิน <b className="text-red-600">{baht(money.refunds)}</b></div>}
-            <div>รายได้สุทธิ <b className="text-lg">{baht(money.net)} ฿</b></div>
-            <div>ค่าสอนครู (ถึงวันนี้) <b>{baht(money.teacher_pay)} ฿</b></div>
+            <div>เงินรับเข้า <b className="text-lg">{baht(money.net)} ฿</b></div>
+            <div>รายได้จากการเรียน <b>{baht(money.earned)}</b></div>
+            <div>ค่าสอนครู (ถึงวันนี้) <b>{baht(money.teacher_pay)}</b></div>
+            <div>กำไร <b className={cn("text-lg", money.profit < 0 && "text-red-600")}>{baht(money.profit)} ฿</b></div>
+            {money.outstanding > 0 && <div>ค้างชำระทั้งหมด <b className="text-red-600">{baht(money.outstanding)} ฿</b></div>}
             <Link to="/reports/revenue" className="ml-auto text-primary hover:underline">ดูรายงาน →</Link>
           </CardContent>
         </Card>
       )}
 
       {missingFees.length > 0 && <MissingFeesCard items={missingFees} onSaved={() => void reload()} />}
+      {owing.length > 0 && <OutstandingCard items={owing} />}
 
       {studentMonth && (
         <Card className="border-primary/30 bg-primary/5">
@@ -293,6 +296,33 @@ function MissingFeesCard({ items, onSaved }: { items: MissingFee[]; onSaved: () 
                     <Button size="sm" type="submit">บันทึก</Button>
                   </form>
                 </Td>
+              </tr>
+            ))}
+          </TBody>
+        </Table>
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Students who still owe money; red = already taken classes that are not paid for. */
+function OutstandingCard({ items }: { items: Outstanding[] }) {
+  return (
+    <Card className="border-red-200">
+      <CardHeader>
+        <CardTitle>ค้างชำระค่าคอร์ส ({items.length} คน)</CardTitle>
+        <div className="text-sm text-muted-foreground">เรียงจากคนที่เรียนเกินยอดที่จ่ายมากที่สุด</div>
+      </CardHeader>
+      <CardContent className="p-0">
+        <Table>
+          <THead><tr><Th>นักเรียน</Th><Th>แพ็กเกจ</Th><Th className="text-right">ค้างชำระ</Th><Th className="text-right">เรียนแล้วยังไม่จ่าย</Th></tr></THead>
+          <TBody>
+            {items.map((o) => (
+              <tr key={o.student_id}>
+                <Td><Link to={`/students/${o.student_id}`} className="font-semibold text-primary hover:underline">{o.nickname}</Link> <span className="font-mono text-xs text-muted-foreground">{o.student_code}</span></Td>
+                <Td className="text-xs">{o.packages.map((p) => `${p.course_name} (จ่าย ${baht(p.paid_total)}/${baht(p.price)})`).join(", ")}</Td>
+                <Td className="text-right font-mono">{baht(o.outstanding)}</Td>
+                <Td className={cn("text-right font-mono", o.uncovered_value > 0 && "font-bold text-red-600")}>{o.uncovered_value > 0 ? baht(o.uncovered_value) : "-"}</Td>
               </tr>
             ))}
           </TBody>

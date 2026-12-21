@@ -156,7 +156,7 @@ class Enrollment(SQLModel, table=True):
     course_id: int = Field(foreign_key="courses.id", index=True)
     class_id: int | None = Field(default=None, foreign_key="classes.id")  # regular class of this package
     quota_total: Decimal = Field(sa_column=Column(Numeric(8, 2), nullable=False))
-    price_paid: Decimal = Field(sa_column=Column(Numeric(10, 2), nullable=False))
+    price: Decimal = Field(sa_column=Column(Numeric(10, 2), nullable=False))  # agreed course price; payments track what was paid
     purchased_at: datetime = Field(default_factory=utcnow)
     expires_at: datetime | None = Field(default=None)  # first instant it is no longer valid
     note: str | None = Field(default=None)
@@ -264,6 +264,30 @@ class TeacherPayAdjustment(SQLModel, table=True):
     amount: Decimal = Field(sa_column=Column(Numeric(10, 2), nullable=False))
     reason: str
     created_by: int = Field(foreign_key="staff_users.id")
+    created_at: datetime = Field(default_factory=utcnow)
+    voided_at: datetime | None = Field(default=None)
+    voided_by: int | None = Field(default=None, foreign_key="staff_users.id")
+    void_reason: str | None = Field(default=None)
+
+
+class PaymentMethod(str, Enum):
+    cash = "cash"
+    transfer = "transfer"
+    other = "other"
+
+
+class Payment(SQLModel, table=True):
+    """Money received for a package (full or an installment). Never deleted: voided with who/when/why."""
+
+    __tablename__ = "payments"
+
+    id: int | None = Field(default=None, primary_key=True)
+    enrollment_id: int = Field(foreign_key="enrollments.id", index=True)
+    amount: Decimal = Field(sa_column=Column(Numeric(10, 2), nullable=False))
+    paid_at: datetime = Field(index=True)
+    method: str | None = Field(default=None, max_length=16)  # PaymentMethod
+    note: str | None = Field(default=None)
+    received_by: int = Field(foreign_key="staff_users.id")
     created_at: datetime = Field(default_factory=utcnow)
     voided_at: datetime | None = Field(default=None)
     voided_by: int | None = Field(default=None, foreign_key="staff_users.id")

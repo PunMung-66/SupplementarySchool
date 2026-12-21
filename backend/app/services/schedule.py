@@ -303,6 +303,15 @@ class ScheduleService:
                 rec.teacher_id = None
             rec.session_id = None
 
+    def enrollment_for(self, s: ClassSession, student_id: int):
+        """The student's package that belongs to this session's class and is valid that day."""
+        if s.class_id is None:
+            return None
+        for e in self.enrollments.by_classes({s.class_id}):
+            if e.student_id == student_id and valid_on(e, s.session_date):
+                return e
+        return None
+
     # ---------- roster: expected vs scanned ----------
     def roster(self, session_id: int, now: datetime) -> SessionRosterOut:
         s = self.get_session(session_id)

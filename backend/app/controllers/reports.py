@@ -22,14 +22,14 @@ def _xlsx(data: bytes, filename: str) -> Response:
 
 
 @router.get("/reports/revenue", response_model=RevenueOut)
-def revenue(start: date, end: date, _: AdminDep, svc: ReportServiceDep):
-    """Revenue for Bangkok dates start..end (inclusive). Use start=end for one day."""
-    return svc.revenue(start, end)
+def revenue(start: date, end: date, _: AdminDep, svc: ReportServiceDep, now: NowDep):
+    """Cash, earned revenue, teacher pay and profit for Bangkok dates start..end (inclusive)."""
+    return svc.revenue(start, end, now)
 
 
 @router.get("/reports/revenue.xlsx")
-def revenue_excel(start: date, end: date, _: AdminDep, svc: ReportServiceDep):
-    return _xlsx(revenue_xlsx(svc.revenue(start, end), settings.school_name), f"รายได้_{start}_{end}.xlsx")
+def revenue_excel(start: date, end: date, _: AdminDep, svc: ReportServiceDep, now: NowDep):
+    return _xlsx(revenue_xlsx(svc.revenue(start, end, now), settings.school_name), f"รายได้_{start}_{end}.xlsx")
 
 
 @router.get("/reports/teacher-pay", response_model=PayReportOut)

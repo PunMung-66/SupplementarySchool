@@ -171,7 +171,9 @@ function ResultPanel({ shown }: { shown: Shown | null }) {
             </div>
           )}
           {result.warnings.map((w) => (
-            <div key={w} className="rounded-md bg-amber-100 px-3 py-1.5 text-sm font-medium text-amber-900">⚠ {w}</div>
+            <div key={w} className={w.includes("ยังไม่ได้ชำระ")
+              ? "rounded-md bg-red-100 px-3 py-1.5 text-sm font-bold text-red-800"
+              : "rounded-md bg-amber-100 px-3 py-1.5 text-sm font-medium text-amber-900"}>⚠ {w}</div>
           ))}
           <div className="grid grid-cols-3 gap-3 pt-2 text-center">
             <Stat label="เข้า" value={fmtTime(a.check_in_at)} />

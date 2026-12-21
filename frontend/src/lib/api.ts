@@ -36,10 +36,33 @@ export interface Course {
   quota_unit: QuotaUnit; quota_amount: number; valid_days: number | null; absent_deducts: boolean; is_active: boolean;
 }
 export interface Enrollment {
-  id: number; student_id: number; course_id: number; quota_total: number; price_paid: number;
+  id: number; student_id: number; course_id: number; quota_total: number; price: number;
   purchased_at: string; expires_at: string | null; note: string | null; class_id: number | null; class_label: string | null;
   course_name: string; subject: string | null; quota_unit: QuotaUnit; remaining: number; used: number; status: PackageStatus;
   student_code: string | null; student_nickname: string | null;
+  unit_price: number; paid_total: number; refunded: number; outstanding: number; pay_status: PayStatus;
+  paid_units: number; uncovered_units: number; uncovered_value: number;
+}
+export type PayStatus = "paid" | "partial" | "unpaid";
+export const PAY_STATUS: Record<PayStatus, { label: string; variant: "success" | "warning" | "danger" }> = {
+  paid: { label: "จ่ายครบ", variant: "success" },
+  partial: { label: "ผ่อนอยู่", variant: "warning" },
+  unpaid: { label: "ยังไม่จ่าย", variant: "danger" },
+};
+export type PayMethod = "cash" | "transfer" | "other";
+export const PAY_METHOD: Record<PayMethod, string> = { cash: "เงินสด", transfer: "โอน", other: "อื่น ๆ" };
+export interface Payment {
+  id: number; enrollment_id: number; amount: number; paid_at: string; method: PayMethod | null; note: string | null;
+  received_by: number; received_by_name: string | null; created_at: string;
+  voided_at: string | null; voided_by_name: string | null; void_reason: string | null;
+}
+export interface UsageCoverage {
+  attendance_id: number; attend_date: string; units: number; cumulative: number; value: number; covered_units: number;
+  state: PayStatus;
+}
+export interface Coverage { enrollment: Enrollment; payments: Payment[]; usage: UsageCoverage[]; prepaid_units: number }
+export interface Outstanding {
+  student_id: number; student_code: string; nickname: string; outstanding: number; uncovered_value: number; packages: Enrollment[];
 }
 export interface LedgerRow {
   id: number; enrollment_id: number; delta: number; reason: "purchase" | "attend" | "adjust" | "refund";
@@ -88,16 +111,17 @@ export const ROSTER_LABEL: Record<RosterStatus, { label: string; variant: "succe
 };
 
 export interface RevenueLine {
-  date: string; kind: "sale" | "fee" | "refund"; amount: number; student_id: number; student_code: string; nickname: string;
+  date: string; kind: "payment" | "fee" | "refund"; amount: number; student_id: number; student_code: string; nickname: string;
   course_name: string | null; teacher_name: string | null; ref_id: number; note: string | null;
 }
-export interface RevenueGroup { key: string; sales: number; fees: number; refunds: number; net: number; count: number }
-export interface Revenue {
-  start: string; end: string; sales: number; fees: number; refunds: number; net: number;
-  by_day: RevenueGroup[]; by_course: RevenueGroup[]; by_teacher: RevenueGroup[]; lines: RevenueLine[];
+interface ProfitFields { earned: number; teacher_pay: number; hours: number; profit: number; profit_per_hour: number | null }
+export interface RevenueGroup extends ProfitFields { key: string; payments: number; fees: number; refunds: number; net: number; count: number }
+export interface Revenue extends ProfitFields {
+  start: string; end: string; payments: number; fees: number; refunds: number; net: number; outstanding: number;
+  by_day: RevenueGroup[]; by_course: RevenueGroup[]; by_teacher: RevenueGroup[]; lines: RevenueLine[]; debtors: Outstanding[];
 }
 export interface PayLine {
-  date: string; kind: "session" | "private"; label: string; start_time: string | null; end_time: string | null;
+  date: string; kind: "session" | "private"; label: string; course_name: string | null; paid: boolean; start_time: string | null; end_time: string | null;
   students_present: number; hours: number; amount: number; session_id: number | null; attendance_id: number | null; note: string | null;
 }
 export interface PayAdjustment {
@@ -113,8 +137,11 @@ export interface MissingFee {
   attendance_id: number; attend_date: string; student_id: number; student_code: string; nickname: string;
   check_in_at: string | null; billable_hours: number | null;
 }
-export interface MoneySummary { year: number; month: number; sales: number; fees: number; refunds: number; net: number; teacher_pay: number }
-export const REVENUE_KIND: Record<RevenueLine["kind"], string> = { sale: "ขายแพ็กเกจ", fee: "ค่าเรียนรายครั้ง", refund: "คืนเงิน" };
+export interface MoneySummary {
+  year: number; month: number; payments: number; fees: number; refunds: number; net: number;
+  earned: number; teacher_pay: number; profit: number; outstanding: number;
+}
+export const REVENUE_KIND: Record<RevenueLine["kind"], string> = { payment: "รับชำระค่าคอร์ส", fee: "ค่าเรียนรายครั้ง", refund: "คืนเงิน" };
 export const ROLE_LABEL: Record<Role, string> = { admin: "เจ้าของ / ผู้ดูแล", staff: "เจ้าหน้าที่", teacher: "ครู" };
 
 export function baht(n: number): string {

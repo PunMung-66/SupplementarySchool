@@ -1,0 +1,72 @@
+from datetime import datetime
+from decimal import Decimal
+
+from sqlalchemy import func
+from sqlmodel import col, select
+
+from ..models import Attendance, LedgerReason, Payment, QuotaLedger, StaffUser
+from .base import BaseRepository
+
+
+class PaymentRepository(BaseRepository[Payment]):
+    model = Payment
+
+    def for_enrollment(self, enrollment_id: int) -> list[Payment]:
+        return list(self.session.exec(
+            select(Payment).where(Payment.enrollment_id == enrollment_id).order_by(Payment.paid_at, Payment.id)
+        ).all())
+
+    def paid_totals(self, enrollment_ids: set[int]) -> dict[int, Decimal]:
+        """Sum of payments that are not voided."""
+        if not enrollment_ids:
+            return {}
+        rows = self.session.exec(
+            select(Payment.enrollment_id, func.sum(Payment.amount))
+            .where(col(Payment.enrollment_id).in_(enrollment_ids), col(Payment.voided_at).is_(None))
+            .group_by(Payment.enrollment_id)
+        ).all()
+        return {eid: Decimal(str(total or 0)) for eid, total in rows}
+
+    def refunded_totals(self, enrollment_ids: set[int]) -> dict[int, Decimal]:
+        if not enrollment_ids:
+            return {}
+        rows = self.session.exec(
+            select(QuotaLedger.enrollment_id, func.sum(QuotaLedger.amount))
+            .where(col(QuotaLedger.enrollment_id).in_(enrollment_ids), QuotaLedger.reason == LedgerReason.refund.value,
+                   col(QuotaLedger.amount).is_not(None))
+            .group_by(QuotaLedger.enrollment_id)
+        ).all()
+        return {eid: Decimal(str(total or 0)) for eid, total in rows}
+
+    def used_units(self, enrollment_ids: set[int]) -> dict[int, Decimal]:
+        """Units consumed by attendance (net of corrections)."""
+        if not enrollment_ids:
+            return {}
+        rows = self.session.exec(
+            select(QuotaLedger.enrollment_id, func.sum(QuotaLedger.delta))
+            .where(col(QuotaLedger.enrollment_id).in_(enrollment_ids), QuotaLedger.reason == LedgerReason.attend.value)
+            .group_by(QuotaLedger.enrollment_id)
+        ).all()
+        return {eid: -Decimal(str(total or 0)) for eid, total in rows}
+
+    def usage(self, enrollment_id: int) -> list[tuple[int, object, Decimal]]:
+        """(attendance_id, attend_date, units) for each attendance that used this package, oldest first."""
+        rows = self.session.exec(
+            select(Attendance.id, Attendance.attend_date, func.sum(QuotaLedger.delta))
+            .join(Attendance, Attendance.id == QuotaLedger.attendance_id)
+            .where(QuotaLedger.enrollment_id == enrollment_id, QuotaLedger.reason == LedgerReason.attend.value)
+            .group_by(Attendance.id, Attendance.attend_date)
+            .order_by(Attendance.attend_date, Attendance.id)
+        ).all()
+        return [(aid, d, -Decimal(str(total or 0))) for aid, d, total in rows if Decimal(str(total or 0)) != 0]
+
+    def received_between(self, start: datetime, end: datetime) -> list[Payment]:
+        return list(self.session.exec(
+            select(Payment).where(Payment.paid_at >= start, Payment.paid_at < end, col(Payment.voided_at).is_(None))
+            .order_by(Payment.paid_at, Payment.id)
+        ).all())
+
+    def user_names(self, ids: set[int]) -> dict[int, str]:
+        if not ids:
+            return {}
+        return {u.id: u.display_name for u in self.session.exec(select(StaffUser).where(col(StaffUser.id).in_(ids))).all()}

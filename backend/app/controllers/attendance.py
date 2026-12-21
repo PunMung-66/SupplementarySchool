@@ -3,10 +3,17 @@ from datetime import date
 from fastapi import APIRouter
 
 from ..deps import AttendanceServiceDep, NowDep, StaffDep, StudentServiceDep
-from ..schemas import AttendanceEditIn, AttendanceEditOut, AttendanceOut, ManualAttendanceIn, ScanIn, ScanOut
+from ..schemas import AttendanceEditIn, AttendanceEditOut, AttendanceOut, ManualAttendanceIn, ScanIn, ScanOut, SessionMarkIn
 from ..timeutil import local_date
 
 router = APIRouter(prefix="/api", tags=["attendance"])
+
+
+@router.post("/schedule/sessions/{session_id}/mark", response_model=AttendanceOut, status_code=201)
+def mark_session(session_id: int, data: SessionMarkIn, user: StaffDep, svc: AttendanceServiceDep, now: NowDep):
+    """Mark a student absent / on leave for a session (from the roster)."""
+    rec = svc.mark_for_session(session_id, data.student_id, data.status, data.note, user.id, now)
+    return svc.to_out(rec, now)
 
 
 @router.post("/scan", response_model=ScanOut)

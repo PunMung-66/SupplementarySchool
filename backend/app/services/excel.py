@@ -11,7 +11,7 @@ from ..schemas import PayReportOut, RevenueOut
 
 FONT = "Tahoma"
 MONEY = "#,##0.00"
-KIND_TH = {"sale": "ขายแพ็กเกจ", "fee": "ค่าเรียนรายครั้ง", "refund": "คืนเงิน", "session": "คาบเรียน", "private": "สอนเดี่ยว"}
+KIND_TH = {"payment": "รับชำระ", "fee": "ค่าเรียนรายครั้ง", "refund": "คืนเงิน", "session": "คาบเรียน", "private": "สอนเดี่ยว"}
 MONTHS_TH = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม",
              "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"]
 
@@ -51,13 +51,21 @@ def revenue_xlsx(rep: RevenueOut, school: str) -> bytes:
     ws = wb.active
     ws.title = "สรุป"
     _sheet(ws, f"{school} · รายได้ {period}", ["รายการ", "จำนวนเงิน (บาท)"], [
-        ["ขายแพ็กเกจ", rep.sales], ["ค่าเรียนรายครั้ง", rep.fees], ["คืนเงิน", rep.refunds], ["รวม", rep.net],
+        ["เงินรับ: ชำระค่าคอร์ส", rep.payments], ["เงินรับ: ค่าเรียนรายครั้ง", rep.fees], ["คืนเงิน", rep.refunds],
+        ["เงินรับสุทธิ", rep.net], [], ["รายได้จากการเรียนจริง", rep.earned], ["ค่าสอนครู", -rep.teacher_pay],
+        ["กำไร", rep.profit], ["ชั่วโมงสอน", rep.hours], ["กำไรต่อชั่วโมง", rep.profit_per_hour or 0], [],
+        ["ยอดค้างชำระทั้งหมด (ตอนนี้)", rep.outstanding],
     ], {1})
-    head = ["", "ขายแพ็กเกจ", "ค่าเรียนรายครั้ง", "คืนเงิน", "สุทธิ", "จำนวนรายการ"]
+    head = ["", "รับชำระ", "รายครั้ง", "คืนเงิน", "เงินรับสุทธิ", "รายได้จากการเรียน", "ค่าสอน", "ชม.สอน", "กำไร", "กำไร/ชม."]
     for title, label, groups in (("รายวัน", "วันที่", rep.by_day), ("รายคอร์ส", "คอร์ส", rep.by_course), ("รายครู", "ครู", rep.by_teacher)):
-        rows = [[g.key, g.sales, g.fees, g.refunds, g.net, g.count] for g in groups]
-        rows.append(["รวม", rep.sales, rep.fees, rep.refunds, rep.net, len(rep.lines)])
-        _sheet(wb.create_sheet(title), f"รายได้{title} {period}", [label, *head[1:]], rows, {1, 2, 3, 4})
+        rows = [[g.key, g.payments, g.fees, g.refunds, g.net, g.earned, g.teacher_pay, g.hours, g.profit, g.profit_per_hour]
+                for g in groups]
+        rows.append(["รวม", rep.payments, rep.fees, rep.refunds, rep.net, rep.earned, rep.teacher_pay, rep.hours, rep.profit,
+                     rep.profit_per_hour])
+        _sheet(wb.create_sheet(title), f"รายได้{title} {period}", [label, *head[1:]], rows, {1, 2, 3, 4, 5, 6, 8, 9})
+    _sheet(wb.create_sheet("ค้างชำระ"), "นักเรียนที่ค้างชำระ (ตอนนี้)",
+           ["รหัส", "ชื่อเล่น", "ค้างชำระ", "เรียนไปแล้วแต่ยังไม่จ่าย"],
+           [[d.student_code, d.nickname, d.outstanding, d.uncovered_value] for d in rep.debtors], {2, 3})
     _sheet(wb.create_sheet("รายการ"), f"รายการทั้งหมด {period}",
            ["วันที่", "ประเภท", "รหัส", "ชื่อเล่น", "คอร์ส", "ครู", "จำนวนเงิน", "หมายเหตุ"],
            [[ln.date, KIND_TH[ln.kind], ln.student_code, ln.nickname, ln.course_name or "", ln.teacher_name or "",

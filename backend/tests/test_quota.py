@@ -48,7 +48,7 @@ def test_sell_package_writes_purchase_row(client, clock, make_student, make_cour
     clock.set(2026, 12, 1, 3, 0)  # 1 Dec 10:00 BKK
     e = sell(s["id"], c["id"])
     assert e["remaining"] == 10 and e["used"] == 0 and e["status"] == "active"
-    assert e["price_paid"] == 3000.0 and e["course_name"] == c["name"]
+    assert e["price"] == 3000.0 and e["course_name"] == c["name"]
     # valid through 30 Dec (Bangkok) -> expires at 31 Dec 00:00 BKK = 30 Dec 17:00 UTC
     assert e["expires_at"] == "2026-12-30T17:00:00Z"
     rows = ledger(client, e["id"])
@@ -57,8 +57,8 @@ def test_sell_package_writes_purchase_row(client, clock, make_student, make_cour
 
 def test_sell_with_custom_price_and_quota(client, make_student, make_course, sell):
     s, c = make_student(), make_course()
-    e = sell(s["id"], c["id"], price_paid=2500, quota_total=12, note="โปรเปิดเทอม")
-    assert e["price_paid"] == 2500.0 and e["quota_total"] == 12.0 and e["remaining"] == 12.0
+    e = sell(s["id"], c["id"], price=2500, quota_total=12, note="โปรเปิดเทอม")
+    assert e["price"] == 2500.0 and e["quota_total"] == 12.0 and e["remaining"] == 12.0
 
 
 # ---------- deduction per unit ----------
