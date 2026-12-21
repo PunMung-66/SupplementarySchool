@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { IdCard, Pencil, Plus, Printer, Search } from "lucide-react";
 import { api, type Student } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -79,7 +79,7 @@ export default function StudentsPage() {
                   <Td><input type="checkbox" aria-label={`เลือก ${s.nickname}`} checked={selected.has(s.id)} onChange={() => toggle(s.id)} /></Td>
                   <Td className="font-mono text-xs">{s.student_code}</Td>
                   <Td><StudentAvatar url={s.photo_url} className="h-10 w-8" /></Td>
-                  <Td className="font-semibold">{s.nickname}</Td>
+                  <Td className="font-semibold"><Link to={`/students/${s.id}`} className="text-primary hover:underline">{s.nickname}</Link></Td>
                   <Td>{s.first_name} {s.last_name}{s.status === "inactive" && <Badge variant="muted" className="ml-2">หยุดเรียน</Badge>}</Td>
                   <Td className="text-muted-foreground">{[s.grade, s.school].filter(Boolean).join(" · ") || "-"}</Td>
                   <Td className="text-muted-foreground">{[s.parent_name, s.parent_phone].filter(Boolean).join(" · ") || "-"}</Td>

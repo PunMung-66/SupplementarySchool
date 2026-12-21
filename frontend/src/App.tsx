@@ -1,5 +1,5 @@
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
-import { CalendarDays, LogOut, QrCode, Users } from "lucide-react";
+import { BookOpen, CalendarDays, LogOut, QrCode, Users } from "lucide-react";
 import { AuthProvider, useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -8,6 +8,8 @@ import ScanPage from "@/pages/ScanPage";
 import StudentsPage from "@/pages/StudentsPage";
 import DashboardPage from "@/pages/DashboardPage";
 import CardPrintPage from "@/pages/CardPrintPage";
+import CoursesPage from "@/pages/CoursesPage";
+import StudentDetailPage from "@/pages/StudentDetailPage";
 
 function Shell() {
   const { user, loading, logout } = useAuth();
@@ -26,6 +28,7 @@ function Shell() {
     { to: "/scan", label: "สแกนเช็คชื่อ", icon: QrCode },
     { to: "/dashboard", label: "แดชบอร์ด", icon: CalendarDays },
     { to: "/students", label: "นักเรียน", icon: Users },
+    { to: "/courses", label: "คอร์ส", icon: BookOpen },
   ];
   return (
     <div className="min-h-screen">
@@ -51,6 +54,8 @@ function Shell() {
           <Route path="/scan" element={<ScanPage />} />
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/students" element={<StudentsPage />} />
+          <Route path="/students/:id" element={<StudentDetailPage />} />
+          <Route path="/courses" element={<CoursesPage />} />
           <Route path="/cards/print" element={<CardPrintPage />} />
           <Route path="*" element={<Navigate to="/scan" replace />} />
         </Routes>

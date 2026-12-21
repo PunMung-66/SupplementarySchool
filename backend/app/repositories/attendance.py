@@ -16,6 +16,26 @@ class AttendanceRepository(BaseRepository[Attendance]):
             .order_by(col(Attendance.id).desc())
         ).first()
 
+    def day_records(self, student_id: int, day: date) -> list[Attendance]:
+        return list(self.session.exec(
+            select(Attendance)
+            .where(Attendance.student_id == student_id, Attendance.attend_date == day)
+            .order_by(Attendance.id)
+        ).all())
+
+    def makeup_of(self, leave_id: int) -> Attendance | None:
+        return self.session.exec(select(Attendance).where(Attendance.makeup_for_id == leave_id)).first()
+
+    def leaves_without_makeup(self, student_id: int) -> list[Attendance]:
+        made_up = select(Attendance.makeup_for_id).where(col(Attendance.makeup_for_id).is_not(None))
+        return list(self.session.exec(
+            select(Attendance).where(
+                Attendance.student_id == student_id,
+                Attendance.status == AttendanceStatus.leave.value,
+                col(Attendance.id).not_in(made_up),
+            ).order_by(col(Attendance.attend_date).desc())
+        ).all())
+
     def in_range(self, start: date, end: date, student_id: int | None = None) -> list[Attendance]:
         """Records with start <= attend_date < end."""
         stmt = select(Attendance).where(Attendance.attend_date >= start, Attendance.attend_date < end)

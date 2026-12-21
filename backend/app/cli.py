@@ -11,10 +11,13 @@ from sqlmodel import Session
 from .db import get_engine
 from .repositories.attendance import AttendanceRepository
 from .repositories.cards import CardRepository
+from .repositories.courses import CourseRepository
+from .repositories.enrollments import EnrollmentRepository
 from .repositories.students import StudentRepository
 from .repositories.users import UserRepository
 from .services.attendance import AttendanceService
 from .services.auth import AuthService
+from .services.quota import QuotaService
 from .timeutil import local_date, utcnow
 
 
@@ -37,7 +40,8 @@ def main(argv: list[str] | None = None) -> int:
             AuthService(UserRepository(s)).ensure_admin(args.username, args.name, pw)
             print(f"admin '{args.username}' ready")
         else:
-            svc = AttendanceService(AttendanceRepository(s), StudentRepository(s), CardRepository(s))
+            quota = QuotaService(EnrollmentRepository(s), CourseRepository(s), StudentRepository(s))
+            svc = AttendanceService(AttendanceRepository(s), StudentRepository(s), CardRepository(s), quota)
             for r in svc.forgotten_checkouts(local_date(utcnow())):
                 print(r.id, r.attend_date, "student", r.student_id)
     return 0

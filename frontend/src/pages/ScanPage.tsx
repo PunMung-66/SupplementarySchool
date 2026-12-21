@@ -6,6 +6,7 @@ import { fmtTime, hoursLabel } from "@/lib/time";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { StudentAvatar } from "@/components/StudentAvatar";
+import { PackageBadge } from "@/components/PackageBadge";
 import { cn } from "@/lib/utils";
 
 type Shown = { ok: true; result: ScanResult } | { ok: false; message: string };
@@ -163,6 +164,15 @@ function ResultPanel({ shown }: { shown: Shown | null }) {
           <div className="text-xl">{result.student.first_name} {result.student.last_name}</div>
           <div className="text-primary">{result.student.student_code}</div>
           <div className="pt-2 text-lg">{result.message}</div>
+          {result.quota && (
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <span className="text-sm">{result.quota.course_name}</span>
+              <PackageBadge status={result.quota.status} remaining={result.quota.remaining} unit={result.quota.quota_unit} />
+            </div>
+          )}
+          {result.warnings.map((w) => (
+            <div key={w} className="rounded-md bg-amber-100 px-3 py-1.5 text-sm font-medium text-amber-900">⚠ {w}</div>
+          ))}
           <div className="grid grid-cols-3 gap-3 pt-2 text-center">
             <Stat label="เข้า" value={fmtTime(a.check_in_at)} />
             <Stat label="ออก" value={fmtTime(a.check_out_at)} />

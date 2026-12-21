@@ -1,0 +1,60 @@
+from decimal import Decimal
+
+from sqlalchemy import func
+from sqlmodel import col, select
+
+from ..models import Attendance, Enrollment, QuotaLedger, StaffUser
+from .base import BaseRepository
+
+
+class EnrollmentRepository(BaseRepository[Enrollment]):
+    model = Enrollment
+
+    def for_student(self, student_id: int) -> list[Enrollment]:
+        return list(self.session.exec(
+            select(Enrollment).where(Enrollment.student_id == student_id)
+            .order_by(col(Enrollment.purchased_at).desc(), col(Enrollment.id).desc())
+        ).all())
+
+    def by_ids(self, ids: set[int]) -> dict[int, Enrollment]:
+        if not ids:
+            return {}
+        return {e.id: e for e in self.session.exec(select(Enrollment).where(col(Enrollment.id).in_(ids))).all()}
+
+    def all(self) -> list[Enrollment]:
+        return list(self.session.exec(select(Enrollment)).all())
+
+    # ---- ledger ----
+    def add_ledger(self, row: QuotaLedger) -> None:
+        self.session.add(row)
+
+    def remaining_for(self, ids: set[int]) -> dict[int, Decimal]:
+        """Remaining quota = SUM(delta) per enrollment."""
+        if not ids:
+            return {}
+        rows = self.session.exec(
+            select(QuotaLedger.enrollment_id, func.coalesce(func.sum(QuotaLedger.delta), 0))
+            .where(col(QuotaLedger.enrollment_id).in_(ids))
+            .group_by(QuotaLedger.enrollment_id)
+        ).all()
+        out = {i: Decimal(0) for i in ids}
+        out.update({eid: Decimal(str(total)) for eid, total in rows})
+        return out
+
+    def attendance_totals(self, attendance_id: int) -> dict[int, Decimal]:
+        """Net delta already booked for one attendance row, per enrollment."""
+        rows = self.session.exec(
+            select(QuotaLedger.enrollment_id, func.sum(QuotaLedger.delta))
+            .where(QuotaLedger.attendance_id == attendance_id)
+            .group_by(QuotaLedger.enrollment_id)
+        ).all()
+        return {eid: Decimal(str(total)) for eid, total in rows}
+
+    def ledger_with_details(self, enrollment_id: int) -> list[tuple[QuotaLedger, str, object]]:
+        return list(self.session.exec(
+            select(QuotaLedger, StaffUser.display_name, Attendance.attend_date)
+            .join(StaffUser, StaffUser.id == QuotaLedger.created_by)
+            .join(Attendance, Attendance.id == QuotaLedger.attendance_id, isouter=True)
+            .where(QuotaLedger.enrollment_id == enrollment_id)
+            .order_by(QuotaLedger.created_at, QuotaLedger.id)
+        ).all())

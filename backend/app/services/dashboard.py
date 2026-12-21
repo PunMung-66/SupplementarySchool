@@ -1,10 +1,11 @@
 import calendar
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from ..errors import NotFound
 from ..models import AttendanceStatus
 from ..repositories.attendance import AttendanceRepository
 from ..repositories.students import StudentRepository
+from ..timeutil import local_date
 from ..schemas import DayDetailOut, DaySummary, MonthSummaryOut, StudentMonthOut
 from .attendance import AttendanceService, count_by_status
 from .students import StudentService
@@ -23,7 +24,8 @@ class DashboardService:
         self.attendance_svc = attendance_svc
         self.student_svc = student_svc
 
-    def month(self, year: int, month: int, today: date) -> MonthSummaryOut:
+    def month(self, year: int, month: int, now: datetime) -> MonthSummaryOut:
+        today = local_date(now)
         start, end = month_range(year, month)
         by_day: dict[date, list] = {}
         for r in self.attendance.in_range(start, end):
@@ -34,11 +36,11 @@ class DashboardService:
         ]
         return MonthSummaryOut(year=year, month=month, days=days, total_present=sum(d.present for d in days))
 
-    def day(self, day: date, today: date) -> DayDetailOut:
+    def day(self, day: date, now: datetime) -> DayDetailOut:
         recs = self.attendance.in_range(day, day + timedelta(days=1))
-        return DayDetailOut(date=day, **count_by_status(recs, today), records=self.attendance_svc.records_out(recs, today))
+        return DayDetailOut(date=day, **count_by_status(recs, local_date(now)), records=self.attendance_svc.records_out(recs, now))
 
-    def student_month(self, student_id: int, year: int, month: int, today: date) -> StudentMonthOut:
+    def student_month(self, student_id: int, year: int, month: int, now: datetime) -> StudentMonthOut:
         student = self.students.get(student_id)
         if student is None:
             raise NotFound("ไม่พบนักเรียน")
@@ -49,5 +51,5 @@ class DashboardService:
             student=self.student_svc.to_out(student), year=year, month=month,
             days_present=len({r.attend_date for r in present}),
             total_hours=float(sum((r.billable_hours or 0 for r in present), 0)),
-            records=self.attendance_svc.records_out(recs, today),
+            records=self.attendance_svc.records_out(recs, now),
         )

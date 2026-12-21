@@ -1,0 +1,276 @@
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Link, useParams } from "react-router-dom";
+import { ArrowLeft, History, Plus, SlidersHorizontal } from "lucide-react";
+import {
+  api, fmtQuota, LEDGER_REASON, STATUS_LABEL, UNIT_LABEL,
+  type Course, type Enrollment, type LedgerRow, type Student, type StudentMonth,
+} from "@/lib/api";
+import { fmtThaiDate, fmtTime, hoursLabel, THAI_MONTHS, todayBkk } from "@/lib/time";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Field, Input, Select } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Table, TBody, THead, Td, Th } from "@/components/ui/table";
+import { StudentAvatar } from "@/components/StudentAvatar";
+import { PackageBadge } from "@/components/PackageBadge";
+
+const fmtDate = (iso: string | null) =>
+  iso ? new Date(iso).toLocaleDateString("th-TH", { timeZone: "Asia/Bangkok", dateStyle: "medium" }) : "-";
+
+/** expires_at is the first instant the package is invalid -> show the last valid day */
+const lastValidDay = (iso: string | null) => (iso ? fmtDate(new Date(new Date(iso).getTime() - 1).toISOString()) : "ไม่หมดอายุ");
+
+export default function StudentDetailPage() {
+  const id = Number(useParams().id);
+  const [student, setStudent] = useState<Student | null>(null);
+  const [packages, setPackages] = useState<Enrollment[]>([]);
+  const [month, setMonth] = useState<StudentMonth | null>(null);
+  const [selling, setSelling] = useState(false);
+  const [adjusting, setAdjusting] = useState<Enrollment | null>(null);
+  const [ledgerOf, setLedgerOf] = useState<Enrollment | null>(null);
+  const today = todayBkk();
+  const [y, m] = [Number(today.slice(0, 4)), Number(today.slice(5, 7))];
+
+  const load = useCallback(async () => {
+    const [s, p, mo] = await Promise.all([
+      api<Student>(`/api/students/${id}`),
+      api<Enrollment[]>(`/api/students/${id}/enrollments`),
+      api<StudentMonth>(`/api/dashboard/student/${id}?year=${y}&month=${m}`),
+    ]);
+    setStudent(s);
+    setPackages(p);
+    setMonth(mo);
+  }, [id, y, m]);
+  useEffect(() => { void load(); }, [load]);
+
+  if (!student) return <div className="p-6 text-muted-foreground">กำลังโหลด…</div>;
+
+  return (
+    <div className="space-y-4">
+      <Button asChild variant="ghost" size="sm"><Link to="/students"><ArrowLeft className="h-4 w-4" />รายชื่อนักเรียน</Link></Button>
+      <Card>
+        <CardContent className="flex flex-wrap items-center gap-5 p-5">
+          <StudentAvatar url={student.photo_url} className="h-28 w-22" />
+          <div className="space-y-1">
+            <div className="text-3xl font-bold">{student.nickname}</div>
+            <div>{student.first_name} {student.last_name}</div>
+            <div className="text-sm text-muted-foreground">
+              {student.student_code} · {[student.grade, student.school].filter(Boolean).join(" · ") || "-"}
+            </div>
+            <div className="text-sm text-muted-foreground">ผู้ปกครอง: {[student.parent_name, student.parent_phone].filter(Boolean).join(" · ") || "-"}</div>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="flex-row items-center justify-between">
+          <CardTitle>แพ็กเกจ / โควตา</CardTitle>
+          <Button onClick={() => setSelling(true)}><Plus className="h-4 w-4" />ขายแพ็กเกจ</Button>
+        </CardHeader>
+        <CardContent className="p-0">
+          <Table>
+            <THead>
+              <tr><Th>คอร์ส</Th><Th>ซื้อเมื่อ</Th><Th>ใช้ได้ถึง</Th><Th>ใช้ไป / ทั้งหมด</Th><Th>คงเหลือ</Th><Th>ราคา</Th><Th></Th></tr>
+            </THead>
+            <TBody>
+              {packages.map((p) => (
+                <tr key={p.id}>
+                  <Td>
+                    <div className="font-semibold">{p.course_name}</div>
+                    <div className="text-xs text-muted-foreground">{p.subject ?? "ทุกวิชา"}{p.note ? ` · ${p.note}` : ""}</div>
+                  </Td>
+                  <Td>{fmtDate(p.purchased_at)}</Td>
+                  <Td>{lastValidDay(p.expires_at)}</Td>
+                  <Td>{fmtQuota(p.used, p.quota_unit)} / {fmtQuota(p.quota_total, p.quota_unit)}</Td>
+                  <Td><PackageBadge status={p.status} remaining={p.remaining} unit={p.quota_unit} /></Td>
+                  <Td>{p.price_paid.toLocaleString("th-TH")} ฿</Td>
+                  <Td className="whitespace-nowrap text-right">
+                    <Button size="sm" variant="ghost" onClick={() => setLedgerOf(p)}><History className="h-4 w-4" />ประวัติ</Button>
+                    <Button size="sm" variant="ghost" onClick={() => setAdjusting(p)}><SlidersHorizontal className="h-4 w-4" />ปรับยอด</Button>
+                  </Td>
+                </tr>
+              ))}
+              {!packages.length && <tr><Td colSpan={7} className="py-8 text-center text-muted-foreground">ยังไม่มีแพ็กเกจ (จ่ายรายครั้ง)</Td></tr>}
+            </TBody>
+          </Table>
+        </CardContent>
+      </Card>
+
+      {month && (
+        <Card>
+          <CardHeader>
+            <CardTitle>การเรียนเดือน{THAI_MONTHS[m - 1]} {y + 543}</CardTitle>
+            <div className="text-sm text-muted-foreground">มาเรียน {month.days_present} วัน · รวม {hoursLabel(month.total_hours)}</div>
+          </CardHeader>
+          <CardContent className="p-0">
+            <Table>
+              <THead><tr><Th>วันที่</Th><Th>สถานะ</Th><Th>เข้า</Th><Th>ออก</Th><Th>ชม.</Th><Th>แพ็กเกจ</Th><Th>ค่าเรียน</Th></tr></THead>
+              <TBody>
+                {month.records.map((r) => (
+                  <tr key={r.id}>
+                    <Td>{fmtThaiDate(r.attend_date)}</Td>
+                    <Td>{STATUS_LABEL[r.status]}{r.makeup_for_id && <Badge variant="default" className="ml-1">ชดเชย</Badge>}</Td>
+                    <Td>{fmtTime(r.check_in_at)}</Td>
+                    <Td>{fmtTime(r.check_out_at)}</Td>
+                    <Td>{r.billable_hours ?? "-"}</Td>
+                    <Td>{r.course_name ?? <span className="text-muted-foreground">จ่ายรายครั้ง</span>}</Td>
+                    <Td>{r.fee != null ? `${r.fee} ฿` : "-"}</Td>
+                  </tr>
+                ))}
+                {!month.records.length && <tr><Td colSpan={7} className="py-6 text-center text-muted-foreground">ไม่มีรายการ</Td></tr>}
+              </TBody>
+            </Table>
+          </CardContent>
+        </Card>
+      )}
+
+      {selling && <SellDialog studentId={student.id} onClose={() => setSelling(false)} onSaved={() => { setSelling(false); void load(); }} />}
+      {adjusting && <AdjustDialog pkg={adjusting} onClose={() => setAdjusting(null)} onSaved={() => { setAdjusting(null); void load(); }} />}
+      {ledgerOf && <LedgerDialog pkg={ledgerOf} onClose={() => setLedgerOf(null)} />}
+    </div>
+  );
+}
+
+function SellDialog({ studentId, onClose, onSaved }: { studentId: number; onClose: () => void; onSaved: () => void }) {
+  const [courses, setCourses] = useState<Course[]>([]);
+  const [courseId, setCourseId] = useState("");
+  const [price, setPrice] = useState("");
+  const [quota, setQuota] = useState("");
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => { api<Course[]>("/api/courses?active_only=true").then(setCourses).catch(() => {}); }, []);
+  const course = courses.find((c) => String(c.id) === courseId);
+
+  function choose(id: string) {
+    setCourseId(id);
+    const c = courses.find((x) => String(x.id) === id);
+    setPrice(c ? String(c.price) : "");
+    setQuota(c ? String(c.quota_amount) : "");
+  }
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setError("");
+    try {
+      await api(`/api/students/${studentId}/enrollments`, {
+        method: "POST", json: { course_id: Number(courseId), price_paid: Number(price), quota_total: Number(quota), note: note || null },
+      });
+      onSaved();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>ขายแพ็กเกจ</DialogTitle>
+          <DialogDescription>ระบบจะเพิ่มโควตาให้ทันที และตัดโควตาอัตโนมัติเมื่อนักเรียนมาเรียน</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={submit} className="space-y-3">
+          <Field label="คอร์ส *">
+            <Select value={courseId} onChange={(e) => choose(e.target.value)} required>
+              <option value="">— เลือกคอร์ส —</option>
+              {courses.map((c) => <option key={c.id} value={c.id}>{c.name} · {c.quota_amount} {UNIT_LABEL[c.quota_unit]} · {c.price.toLocaleString("th-TH")} ฿</option>)}
+            </Select>
+          </Field>
+          {course && (
+            <>
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="ราคาที่จ่ายจริง (บาท)"><Input type="number" min="0" value={price} onChange={(e) => setPrice(e.target.value)} required /></Field>
+                <Field label={`โควตา (${UNIT_LABEL[course.quota_unit]})`}><Input type="number" min="0.5" step="0.5" value={quota} onChange={(e) => setQuota(e.target.value)} required /></Field>
+              </div>
+              <p className="text-xs text-muted-foreground">{course.valid_days ? `ใช้ได้ ${course.valid_days} วันนับจากวันนี้` : "ไม่มีวันหมดอายุ"}</p>
+            </>
+          )}
+          <Field label="หมายเหตุ"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="เช่น โปรโมชัน, ชำระโอน" /></Field>
+          {error && <p className="text-sm text-destructive">{error}</p>}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={onClose}>ยกเลิก</Button>
+            <Button type="submit" disabled={!course}>ยืนยันการขาย</Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function AdjustDialog({ pkg, onClose, onSaved }: { pkg: Enrollment; onClose: () => void; onSaved: () => void }) {
+  const [delta, setDelta] = useState("");
+  const [kind, setKind] = useState<"adjust" | "refund">("adjust");
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!note.trim()) { setError("ต้องระบุเหตุผล"); return; }
+    setError("");
+    try {
+      await api(`/api/enrollments/${pkg.id}/adjust`, { method: "POST", json: { delta: Number(delta), kind, note } });
+      onSaved();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>ปรับโควตา · {pkg.course_name}</DialogTitle>
+          <DialogDescription>คงเหลือตอนนี้ {fmtQuota(pkg.remaining, pkg.quota_unit)} · ใส่ค่าบวกเพื่อเพิ่ม ค่าลบเพื่อลด</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={submit} className="space-y-3">
+          <div className="grid grid-cols-2 gap-3">
+            <Field label={`จำนวน (${UNIT_LABEL[pkg.quota_unit]}) *`}><Input type="number" step="0.5" value={delta} onChange={(e) => setDelta(e.target.value)} required placeholder="เช่น 2 หรือ -1" /></Field>
+            <Field label="ประเภท">
+              <Select value={kind} onChange={(e) => setKind(e.target.value as "adjust" | "refund")}>
+                <option value="adjust">ปรับยอด</option>
+                <option value="refund">คืนเงิน</option>
+              </Select>
+            </Field>
+          </div>
+          <Field label="เหตุผล *"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="เช่น แถมให้ 1 ครั้ง" /></Field>
+          {error && <p className="text-sm text-destructive">{error}</p>}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={onClose}>ยกเลิก</Button>
+            <Button type="submit">บันทึก</Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function LedgerDialog({ pkg, onClose }: { pkg: Enrollment; onClose: () => void }) {
+  const [rows, setRows] = useState<LedgerRow[]>([]);
+  useEffect(() => { api<LedgerRow[]>(`/api/enrollments/${pkg.id}/ledger`).then(setRows).catch(() => {}); }, [pkg.id]);
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>ประวัติโควตา · {pkg.course_name}</DialogTitle>
+          <DialogDescription>ทุกการเคลื่อนไหวถูกบันทึกถาวร การแก้ไขจะเป็นรายการปรับยอดใหม่ ไม่ลบของเดิม</DialogDescription>
+        </DialogHeader>
+        <Table>
+          <THead><tr><Th>เมื่อ</Th><Th>ประเภท</Th><Th>วันเรียน</Th><Th className="text-right">จำนวน</Th><Th className="text-right">คงเหลือ</Th><Th>หมายเหตุ</Th><Th>โดย</Th></tr></THead>
+          <TBody>
+            {rows.map((r) => (
+              <tr key={r.id}>
+                <Td className="whitespace-nowrap text-xs">{new Date(r.created_at).toLocaleString("th-TH", { timeZone: "Asia/Bangkok", dateStyle: "short", timeStyle: "short" })}</Td>
+                <Td>{LEDGER_REASON[r.reason]}</Td>
+                <Td>{r.attend_date ? fmtThaiDate(r.attend_date) : "-"}</Td>
+                <Td className={`text-right font-mono ${r.delta < 0 ? "text-red-600" : "text-emerald-700"}`}>{r.delta > 0 ? "+" : ""}{r.delta}</Td>
+                <Td className="text-right font-mono">{r.balance}</Td>
+                <Td className="text-xs">{r.note}</Td>
+                <Td className="text-xs">{r.created_by_name}</Td>
+              </tr>
+            ))}
+          </TBody>
+        </Table>
+      </DialogContent>
+    </Dialog>
+  );
+}

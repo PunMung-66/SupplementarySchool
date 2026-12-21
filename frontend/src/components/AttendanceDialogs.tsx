@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api, FIELD_LABEL, STATUS_LABEL, type AttStatus, type Attendance, type AttendanceEdit, type Student } from "@/lib/api";
+import { api, FIELD_LABEL, fmtQuota, STATUS_LABEL, type AttStatus, type Attendance, type AttendanceEdit, type Enrollment, type Student } from "@/lib/api";
 import { fmtThaiDate, toLocalInput } from "@/lib/time";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select, Textarea } from "@/components/ui/input";
@@ -7,8 +7,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 
 /** Build the PATCH body: only fields that changed, plus the required reason. Exported for tests. */
 export function buildEditPayload(
-  rec: Pick<Attendance, "status" | "check_in_at" | "check_out_at" | "billable_hours" | "note">,
-  form: { status: AttStatus; check_in: string; check_out: string; hours: string; note: string },
+  rec: Pick<Attendance, "status" | "check_in_at" | "check_out_at" | "billable_hours" | "note"> & Partial<Pick<Attendance, "enrollment_id" | "fee">>,
+  form: { status: AttStatus; check_in: string; check_out: string; hours: string; note: string; enrollment?: string; fee?: string },
   reason: string,
 ): Record<string, unknown> {
   const body: Record<string, unknown> = { reason };
@@ -18,6 +18,10 @@ export function buildEditPayload(
   const oldHours = rec.billable_hours == null ? "" : String(rec.billable_hours);
   if (form.hours !== oldHours) body.billable_hours = form.hours === "" ? null : Number(form.hours);
   if (form.note !== (rec.note ?? "")) body.note = form.note || null;
+  if (form.enrollment !== undefined && form.enrollment !== String(rec.enrollment_id ?? "")) {
+    body.enrollment_id = form.enrollment === "" ? null : Number(form.enrollment);
+  }
+  if (form.fee !== undefined && form.fee !== (rec.fee == null ? "" : String(rec.fee))) body.fee = form.fee === "" ? null : Number(form.fee);
   return body;
 }
 
@@ -35,7 +39,10 @@ export function EditAttendanceDialog({ record, onClose, onSaved }: { record: Att
     check_out: toLocalInput(record.check_out_at),
     hours: record.billable_hours == null ? "" : String(record.billable_hours),
     note: record.note ?? "",
+    enrollment: String(record.enrollment_id ?? ""),
+    fee: record.fee == null ? "" : String(record.fee),
   });
+  const [packages, setPackages] = useState<Enrollment[]>([]);
   const [reason, setReason] = useState("");
   const [history, setHistory] = useState<AttendanceEdit[]>([]);
   const [error, setError] = useState("");
@@ -43,7 +50,8 @@ export function EditAttendanceDialog({ record, onClose, onSaved }: { record: Att
 
   useEffect(() => {
     api<AttendanceEdit[]>(`/api/attendance/${record.id}/edits`).then(setHistory).catch(() => {});
-  }, [record.id]);
+    api<Enrollment[]>(`/api/students/${record.student_id}/enrollments`).then(setPackages).catch(() => {});
+  }, [record.id, record.student_id]);
 
   const defaultTime = (t: string) => `${record.attend_date}T${t}`;
 
@@ -90,6 +98,15 @@ export function EditAttendanceDialog({ record, onClose, onSaved }: { record: Att
               </Field>
             </>
           )}
+          <Field label="แพ็กเกจที่ตัดโควตา">
+            <Select value={form.enrollment} onChange={(e) => setForm({ ...form, enrollment: e.target.value })}>
+              <option value="">ไม่ตัดแพ็กเกจ (จ่ายรายครั้ง)</option>
+              {packages.map((p) => <option key={p.id} value={p.id}>{p.course_name} (เหลือ {fmtQuota(p.remaining, p.quota_unit)})</option>)}
+            </Select>
+          </Field>
+          <Field label="ค่าเรียนรายครั้ง (บาท)">
+            <Input type="number" min="0" value={form.fee} onChange={(e) => setForm({ ...form, fee: e.target.value })} />
+          </Field>
           <Field label="หมายเหตุ" className="sm:col-span-2"><Input value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} /></Field>
           <Field label="เหตุผลในการแก้ไข *" className="sm:col-span-2">
             <Textarea value={reason} onChange={(e) => setReason(e.target.value)} placeholder="เช่น เด็กสแกนออกช้ากว่าเวลาเลิกจริง" />
@@ -129,8 +146,21 @@ export function ManualCheckinDialog({ defaultDate, onClose, onSaved }: { default
   const [cin, setCin] = useState("16:00");
   const [cout, setCout] = useState("");
   const [note, setNote] = useState("");
+  const [packages, setPackages] = useState<Enrollment[]>([]);
+  const [pkg, setPkg] = useState("auto");
+  const [fee, setFee] = useState("");
+  const [leaves, setLeaves] = useState<Attendance[]>([]);
+  const [makeupFor, setMakeupFor] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setPkg("auto");
+    setMakeupFor("");
+    if (!studentId) { setPackages([]); setLeaves([]); return; }
+    api<Enrollment[]>(`/api/students/${studentId}/enrollments`).then(setPackages).catch(() => {});
+    api<Attendance[]>(`/api/students/${studentId}/makeup-candidates`).then(setLeaves).catch(() => {});
+  }, [studentId]);
 
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -149,6 +179,10 @@ export function ManualCheckinDialog({ defaultDate, onClose, onSaved }: { default
         method: "POST",
         json: {
           student_id: studentId, attend_date: day, status, note: note || null,
+          enrollment_id: pkg !== "auto" && pkg !== "none" ? Number(pkg) : null,
+          no_package: pkg === "none",
+          fee: fee === "" ? null : Number(fee),
+          makeup_for_id: status === "present" && makeupFor ? Number(makeupFor) : null,
           check_in_at: status === "present" && cin ? `${day}T${cin}:00` : null,
           check_out_at: status === "present" && cout ? `${day}T${cout}:00` : null,
         },
@@ -195,6 +229,24 @@ export function ManualCheckinDialog({ defaultDate, onClose, onSaved }: { default
               </>
             )}
           </div>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="แพ็กเกจที่ตัดโควตา">
+              <Select value={pkg} onChange={(e) => setPkg(e.target.value)}>
+                <option value="auto">อัตโนมัติ (ใกล้หมดอายุก่อน)</option>
+                <option value="none">ไม่ตัด (จ่ายรายครั้ง)</option>
+                {packages.map((p) => <option key={p.id} value={p.id}>{p.course_name} (เหลือ {fmtQuota(p.remaining, p.quota_unit)})</option>)}
+              </Select>
+            </Field>
+            <Field label="ค่าเรียนรายครั้ง (บาท)"><Input type="number" min="0" value={fee} onChange={(e) => setFee(e.target.value)} placeholder="ถ้าจ่ายรายครั้ง" /></Field>
+          </div>
+          {status === "present" && leaves.length > 0 && (
+            <Field label="เป็นการเรียนชดเชยของวันลา">
+              <Select value={makeupFor} onChange={(e) => setMakeupFor(e.target.value)}>
+                <option value="">— ไม่ใช่การชดเชย —</option>
+                {leaves.map((l) => <option key={l.id} value={l.id}>ลาวันที่ {fmtThaiDate(l.attend_date)}{l.course_name ? ` · ${l.course_name}` : ""}</option>)}
+              </Select>
+            </Field>
+          )}
           <Field label="หมายเหตุ"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="เช่น ลืมบัตร" /></Field>
           {error && <p className="text-sm text-destructive">{error}</p>}
           <div className="flex justify-end gap-2">

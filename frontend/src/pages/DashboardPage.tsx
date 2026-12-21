@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, ClipboardEdit, Pencil, X } from "lucide-react";
-import { api, STATUS_LABEL, type Attendance, type DayDetail, type MonthSummary, type Student, type StudentMonth } from "@/lib/api";
+import { Link } from "react-router-dom";
+import { api, fmtQuota, STATUS_LABEL, type Attendance, type DayDetail, type Enrollment, type MonthSummary, type Student, type StudentMonth } from "@/lib/api";
+import { PackageBadge } from "@/components/PackageBadge";
 import { fmtThaiDate, fmtTime, hoursLabel, monthGrid, THAI_MONTHS, THAI_WEEKDAYS, todayBkk } from "@/lib/time";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -20,15 +22,18 @@ export default function DashboardPage() {
   const [studentId, setStudentId] = useState<number | null>(null);
   const [studentMonth, setStudentMonth] = useState<StudentMonth | null>(null);
   const [forgotten, setForgotten] = useState<Attendance[]>([]);
+  const [alerts, setAlerts] = useState<Enrollment[]>([]);
   const [editing, setEditing] = useState<Attendance | null>(null);
   const [manual, setManual] = useState(false);
 
   const reload = useCallback(async () => {
-    const [m, d, f] = await Promise.all([
+    const [m, d, f, a] = await Promise.all([
       api<MonthSummary>(`/api/dashboard/month?year=${ym.y}&month=${ym.m}`),
       api<DayDetail>(`/api/dashboard/day?day=${selectedDay}`),
       api<Attendance[]>("/api/attendance/forgotten-checkouts"),
+      api<Enrollment[]>("/api/enrollments/alerts"),
     ]);
+    setAlerts(a);
     setMonth(m);
     setDay(d);
     setForgotten(f);
@@ -147,6 +152,26 @@ export default function DashboardPage() {
         </Card>
       )}
 
+      {alerts.length > 0 && (
+        <Card className="border-amber-300">
+          <CardHeader><CardTitle className="text-amber-700">แพ็กเกจใกล้หมด / หมดแล้ว / หมดอายุ</CardTitle></CardHeader>
+          <CardContent className="p-0">
+            <Table>
+              <THead><tr><Th>นักเรียน</Th><Th>คอร์ส</Th><Th>สถานะ</Th></tr></THead>
+              <TBody>
+                {alerts.map((p) => (
+                  <tr key={p.id}>
+                    <Td><Link className="font-semibold text-primary hover:underline" to={`/students/${p.student_id}`}>{p.student_nickname}</Link> <span className="text-xs text-muted-foreground">{p.student_code}</span></Td>
+                    <Td>{p.course_name}</Td>
+                    <Td><PackageBadge status={p.status} remaining={p.remaining} unit={p.quota_unit} /></Td>
+                  </tr>
+                ))}
+              </TBody>
+            </Table>
+          </CardContent>
+        </Card>
+      )}
+
       {editing && <EditAttendanceDialog record={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void reload(); }} />}
       {manual && <ManualCheckinDialog defaultDate={selectedDay} onClose={() => setManual(false)} onSaved={() => { setManual(false); void reload(); }} />}
     </div>
@@ -170,7 +195,7 @@ function RecordsTable({ records, onEdit, showDate }: { records: Attendance[]; on
       <THead>
         <tr>
           {showDate && <Th>วันที่</Th>}
-          <Th>นักเรียน</Th><Th>สถานะ</Th><Th>เข้า</Th><Th>ออก</Th><Th>ชม.</Th><Th>วิธี</Th><Th></Th>
+          <Th>นักเรียน</Th><Th>สถานะ</Th><Th>เข้า</Th><Th>ออก</Th><Th>ชม.</Th><Th>แพ็กเกจ</Th><Th>วิธี</Th><Th></Th>
         </tr>
       </THead>
       <TBody>
@@ -185,15 +210,26 @@ function RecordsTable({ records, onEdit, showDate }: { records: Attendance[]; on
               <Badge variant={r.status === "present" ? "success" : r.status === "leave" ? "warning" : "danger"}>{STATUS_LABEL[r.status]}</Badge>
               {r.forgot_checkout && <Badge variant="warning" className="ml-1">ลืมสแกนออก</Badge>}
               {r.edited && <Badge variant="muted" className="ml-1">แก้ไขแล้ว</Badge>}
+              {r.makeup_for_id && <Badge className="ml-1">ชดเชย</Badge>}
             </Td>
             <Td>{fmtTime(r.check_in_at)}</Td>
             <Td>{fmtTime(r.check_out_at)}</Td>
             <Td>{r.billable_hours ?? "-"}</Td>
+            <Td className="text-xs">
+              {r.course_name ? (
+                <>
+                  <div>{r.course_name}</div>
+                  <div className={r.quota_status === "active" ? "text-muted-foreground" : "font-medium text-amber-700"}>เหลือ {fmtQuota(r.quota_remaining, r.quota_unit)}</div>
+                </>
+              ) : (
+                <span className="text-muted-foreground">รายครั้ง{r.fee != null ? ` ${r.fee}฿` : ""}</span>
+              )}
+            </Td>
             <Td className="text-xs">{r.method === "qr" ? "QR" : "แมนนวล"}</Td>
             <Td><Button size="sm" variant="ghost" onClick={() => onEdit(r)}><Pencil className="h-4 w-4" />แก้ไข</Button></Td>
           </tr>
         ))}
-        {!records.length && <tr><Td colSpan={8} className="py-8 text-center text-muted-foreground">ไม่มีรายการ</Td></tr>}
+        {!records.length && <tr><Td colSpan={9} className="py-8 text-center text-muted-foreground">ไม่มีรายการ</Td></tr>}
       </TBody>
     </Table>
   );

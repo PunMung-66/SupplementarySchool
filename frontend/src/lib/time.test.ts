@@ -32,3 +32,14 @@ describe("buildEditPayload", () => {
     expect(body).toEqual({ reason: "r", billable_hours: null, note: "x" });
   });
 });
+
+describe("buildEditPayload packages", () => {
+  const rec = { status: "present" as const, check_in_at: null, check_out_at: null, billable_hours: null, note: null, enrollment_id: 5, fee: null };
+  const base = { status: "present" as const, check_in: "", check_out: "", hours: "", note: "" };
+  it("unlinks the package and sets a fee", () => {
+    expect(buildEditPayload(rec, { ...base, enrollment: "", fee: "350" }, "จ่ายรายครั้ง")).toEqual({ reason: "จ่ายรายครั้ง", enrollment_id: null, fee: 350 });
+  });
+  it("leaves package untouched when unchanged", () => {
+    expect(buildEditPayload(rec, { ...base, enrollment: "5", fee: "" }, "r")).toEqual({ reason: "r" });
+  });
+});

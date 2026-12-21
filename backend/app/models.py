@@ -113,3 +113,69 @@ class AttendanceEdit(SQLModel, table=True):
     reason: str
     edited_by: int = Field(foreign_key="staff_users.id")
     edited_at: datetime = Field(default_factory=utcnow)
+
+
+# ======================= Phase 2: courses, packages, quota =======================
+class QuotaUnit(str, Enum):
+    session = "session"
+    hour = "hour"
+
+
+class LedgerReason(str, Enum):
+    purchase = "purchase"
+    attend = "attend"
+    adjust = "adjust"
+    refund = "refund"
+
+
+class Course(SQLModel, table=True):
+    """A sellable package. subject = None means a pooled package usable for any subject."""
+
+    __tablename__ = "courses"
+
+    id: int | None = Field(default=None, primary_key=True)
+    name: str = Field(max_length=128)
+    subject: str | None = Field(default=None, max_length=64)
+    level: str | None = Field(default=None, max_length=64)
+    price: Decimal = Field(sa_column=Column(Numeric(10, 2), nullable=False))
+    quota_unit: str = Field(max_length=16)  # QuotaUnit
+    quota_amount: Decimal = Field(sa_column=Column(Numeric(8, 2), nullable=False))
+    valid_days: int | None = Field(default=None)
+    absent_deducts: bool = Field(default=False)
+    is_active: bool = Field(default=True)
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class Enrollment(SQLModel, table=True):
+    """A package bought by a student. Remaining quota = SUM(quota_ledger.delta)."""
+
+    __tablename__ = "enrollments"
+
+    id: int | None = Field(default=None, primary_key=True)
+    student_id: int = Field(foreign_key="students.id", index=True)
+    course_id: int = Field(foreign_key="courses.id", index=True)
+    class_id: int | None = Field(default=None)  # later phase (timetable)
+    quota_total: Decimal = Field(sa_column=Column(Numeric(8, 2), nullable=False))
+    price_paid: Decimal = Field(sa_column=Column(Numeric(10, 2), nullable=False))
+    purchased_at: datetime = Field(default_factory=utcnow)
+    expires_at: datetime | None = Field(default=None)  # first instant it is no longer valid
+    note: str | None = Field(default=None)
+    created_by: int = Field(foreign_key="staff_users.id")
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class QuotaLedger(SQLModel, table=True):
+    """Append-only quota movements. Rows are never updated or deleted;
+    corrections are compensating rows."""
+
+    __tablename__ = "quota_ledger"
+
+    id: int | None = Field(default=None, primary_key=True)
+    enrollment_id: int = Field(foreign_key="enrollments.id", index=True)
+    delta: Decimal = Field(sa_column=Column(Numeric(8, 2), nullable=False))
+    reason: str = Field(max_length=16)  # LedgerReason
+    attendance_id: int | None = Field(default=None, foreign_key="attendance.id", index=True)
+    note: str | None = Field(default=None)
+    created_by: int = Field(foreign_key="staff_users.id")
+    created_at: datetime = Field(default_factory=utcnow)

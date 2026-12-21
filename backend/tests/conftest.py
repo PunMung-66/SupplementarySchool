@@ -111,3 +111,21 @@ def carded_student(client, make_student):
         assert r.status_code == 201, r.text
         return s, r.json()["qr_token"]
     return _make
+
+
+@pytest.fixture
+def make_course(client):
+    def _make(name="คณิต 10 ครั้ง", unit="session", amount=10, price=3000, **kw):
+        r = client.post("/api/courses", json={"name": name, "price": price, "quota_unit": unit, "quota_amount": amount, **kw})
+        assert r.status_code == 201, r.text
+        return r.json()
+    return _make
+
+
+@pytest.fixture
+def sell(client):
+    def _sell(student_id, course_id, **kw):
+        r = client.post(f"/api/students/{student_id}/enrollments", json={"course_id": course_id, **kw})
+        assert r.status_code == 201, r.text
+        return r.json()
+    return _sell

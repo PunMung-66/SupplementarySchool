@@ -1,0 +1,194 @@
+"""Packages (enrollments) and the append-only quota ledger.
+
+Rules
+- Remaining quota = SUM(quota_ledger.delta). Status (active / low / used_up / expired) is computed.
+- An attendance row linked to a package costs:
+    present  -> 1 (session unit) or billable_hours (hour unit; 0 until hours are known)
+    leave    -> 0
+    absent   -> 1 if the course has absent_deducts (session unit only), else 0
+- Whenever an attendance row changes, `sync_attendance` writes compensating ledger rows so the
+  net booked for that row equals its current cost (and 0 on any package it no longer uses).
+  Ledger rows are never updated or deleted.
+"""
+
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
+
+from ..errors import Invalid, NotFound
+from ..models import Attendance, AttendanceStatus, Course, Enrollment, LedgerReason, QuotaLedger, QuotaUnit
+from ..repositories.courses import CourseRepository
+from ..repositories.enrollments import EnrollmentRepository
+from ..repositories.students import StudentRepository
+from ..schemas import EnrollmentCreate, EnrollmentOut, LedgerOut, QuotaAdjustIn
+from ..timeutil import local_date, local_tz, to_utc
+
+LOW_THRESHOLD = Decimal(2)
+ZERO = Decimal(0)
+
+
+def day_start(day: date) -> datetime:
+    """Start of a Bangkok-local day, as aware UTC."""
+    return to_utc(datetime.combine(day, time.min).replace(tzinfo=local_tz()))
+
+
+def valid_on(enr: Enrollment, day: date) -> bool:
+    return enr.expires_at is None or day_start(day) < enr.expires_at
+
+
+def status_of(enr: Enrollment, remaining: Decimal, now: datetime) -> str:
+    if enr.expires_at is not None and now >= enr.expires_at:
+        return "expired"
+    if remaining <= 0:
+        return "used_up"
+    if remaining <= LOW_THRESHOLD:
+        return "low"
+    return "active"
+
+
+def attendance_cost(rec: Attendance, course: Course) -> Decimal:
+    if rec.status == AttendanceStatus.present.value:
+        if course.quota_unit == QuotaUnit.session.value:
+            return Decimal(1)
+        return Decimal(rec.billable_hours or 0)
+    if rec.status == AttendanceStatus.absent.value and course.absent_deducts:
+        return Decimal(1)
+    return ZERO
+
+
+def _num(d: Decimal) -> float:
+    return float(d)
+
+
+class QuotaService:
+    def __init__(self, enrollments: EnrollmentRepository, courses: CourseRepository, students: StudentRepository):
+        self.enrollments = enrollments
+        self.courses = courses
+        self.students = students
+
+    # ---------- reading ----------
+    def get(self, enrollment_id: int) -> Enrollment:
+        e = self.enrollments.get(enrollment_id)
+        if e is None:
+            raise NotFound("ไม่พบแพ็กเกจ")
+        return e
+
+    def describe(self, items: list[Enrollment], now: datetime) -> list[EnrollmentOut]:
+        courses = self.courses.by_ids({e.course_id for e in items})
+        remaining = self.enrollments.remaining_for({e.id for e in items})
+        students = self.students.by_ids({e.student_id for e in items})
+        out = []
+        for e in items:
+            c, rem = courses[e.course_id], remaining.get(e.id, ZERO)
+            o = EnrollmentOut.model_validate(e)
+            o.course_name, o.subject, o.quota_unit = c.name, c.subject, c.quota_unit
+            o.remaining, o.used = _num(rem), _num(Decimal(e.quota_total) - rem)
+            o.status = status_of(e, rem, now)
+            if s := students.get(e.student_id):
+                o.student_code, o.student_nickname = s.student_code, s.nickname
+            out.append(o)
+        return out
+
+    def describe_ids(self, ids: set[int], now: datetime) -> dict[int, EnrollmentOut]:
+        items = list(self.enrollments.by_ids(ids).values())
+        return {o.id: o for o in self.describe(items, now)}
+
+    def for_student(self, student_id: int, now: datetime) -> list[EnrollmentOut]:
+        if self.students.get(student_id) is None:
+            raise NotFound("ไม่พบนักเรียน")
+        return self.describe(self.enrollments.for_student(student_id), now)
+
+    def alerts(self, now: datetime, recent_days: int = 30) -> list[EnrollmentOut]:
+        """Packages of active students that are low, used up, or expired in the last `recent_days`."""
+        out = []
+        for o in self.describe(self.enrollments.all(), now):
+            student = self.students.get(o.student_id)
+            if student is None or student.status != "active" or o.status == "active":
+                continue
+            if o.status == "expired" and o.expires_at and o.expires_at < now - timedelta(days=recent_days):
+                continue
+            out.append(o)
+        return sorted(out, key=lambda o: (o.status != "used_up", o.remaining))
+
+    def ledger(self, enrollment_id: int) -> list[LedgerOut]:
+        self.get(enrollment_id)
+        balance = ZERO
+        out = []
+        for row, name, attend_date in self.enrollments.ledger_with_details(enrollment_id):
+            balance += Decimal(row.delta)
+            o = LedgerOut.model_validate(row)
+            o.created_by_name, o.attend_date, o.balance = name, attend_date, _num(balance)
+            out.append(o)
+        return out
+
+    # ---------- choosing a package for an attendance ----------
+    def usable(self, student_id: int, day: date, exclude: set[int] = frozenset()) -> list[Enrollment]:
+        """Packages valid on `day` with quota left, soonest-expiring first."""
+        items = [e for e in self.enrollments.for_student(student_id) if e.id not in exclude and valid_on(e, day)]
+        remaining = self.enrollments.remaining_for({e.id for e in items})
+        items = [e for e in items if remaining[e.id] > 0]
+        far = datetime.max.replace(tzinfo=day_start(day).tzinfo)
+        return sorted(items, key=lambda e: (e.expires_at or far, e.purchased_at, e.id))
+
+    def pick(self, student_id: int, day: date, exclude: set[int] = frozenset()) -> Enrollment | None:
+        items = self.usable(student_id, day, exclude)
+        return items[0] if items else None
+
+    def check_belongs(self, enrollment_id: int, student_id: int) -> Enrollment:
+        e = self.get(enrollment_id)
+        if e.student_id != student_id:
+            raise Invalid("แพ็กเกจนี้ไม่ใช่ของนักเรียนคนนี้")
+        return e
+
+    # ---------- writing ----------
+    def sell(self, student_id: int, data: EnrollmentCreate, user_id: int, now: datetime) -> Enrollment:
+        if self.students.get(student_id) is None:
+            raise NotFound("ไม่พบนักเรียน")
+        course = self.courses.get(data.course_id)
+        if course is None:
+            raise NotFound("ไม่พบคอร์ส")
+        if not course.is_active:
+            raise Invalid("คอร์สนี้ปิดการขายแล้ว")
+        purchased = to_utc(data.purchased_at) if data.purchased_at else now
+        expires = None
+        if course.valid_days:
+            # valid through the end of day (purchase day + valid_days - 1), Bangkok time
+            expires = day_start(local_date(purchased) + timedelta(days=course.valid_days))
+        quota = Decimal(data.quota_total if data.quota_total is not None else course.quota_amount)
+        enr = Enrollment(
+            student_id=student_id, course_id=course.id, quota_total=quota,
+            price_paid=data.price_paid if data.price_paid is not None else course.price,
+            purchased_at=purchased, expires_at=expires, note=data.note, created_by=user_id, created_at=now,
+        )
+        self.enrollments.add(enr)
+        self.enrollments.flush()
+        self.enrollments.add_ledger(QuotaLedger(
+            enrollment_id=enr.id, delta=quota, reason=LedgerReason.purchase.value,
+            note=f"ซื้อแพ็กเกจ {course.name}", created_by=user_id, created_at=now,
+        ))
+        return self.enrollments.save(enr)
+
+    def adjust(self, enrollment_id: int, data: QuotaAdjustIn, user_id: int, now: datetime) -> Enrollment:
+        enr = self.get(enrollment_id)
+        self.enrollments.add_ledger(QuotaLedger(
+            enrollment_id=enr.id, delta=data.delta, reason=data.kind, note=data.note,
+            created_by=user_id, created_at=now,
+        ))
+        self.enrollments.commit()
+        return enr
+
+    def sync_attendance(self, rec: Attendance, user_id: int, now: datetime, note: str | None = None) -> None:
+        """Book compensating ledger rows so this attendance's net cost is correct. Does not commit."""
+        booked = self.enrollments.attendance_totals(rec.id)
+        targets: dict[int, Decimal] = {eid: ZERO for eid in booked}
+        if rec.enrollment_id is not None:
+            enr = self.get(rec.enrollment_id)
+            targets[enr.id] = -attendance_cost(rec, self.courses.get(enr.course_id))
+        for eid, target in targets.items():
+            diff = target - booked.get(eid, ZERO)
+            if diff != 0:
+                first = eid not in booked
+                self.enrollments.add_ledger(QuotaLedger(
+                    enrollment_id=eid, delta=diff, reason=LedgerReason.attend.value, attendance_id=rec.id,
+                    note=note or ("เช็คชื่อ" if first else "ปรับตามการแก้ไขการเช็คชื่อ"),
+                    created_by=user_id, created_at=now,
+                ))

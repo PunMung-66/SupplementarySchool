@@ -132,10 +132,16 @@ class AttendanceOut(BaseModel):
     billable_hours: Hours | None
     fee: Hours | None
     note: str | None
+    enrollment_id: int | None
+    makeup_for_id: int | None
     created_by: int
     created_at: UTCDateTime
     # computed
     forgot_checkout: bool = False
+    course_name: str | None = None
+    quota_unit: str | None = None
+    quota_remaining: float | None = None
+    quota_status: str | None = None
     edited: bool = False
     student_code: str | None = None
     student_nickname: str | None = None
@@ -147,6 +153,8 @@ class ScanOut(BaseModel):
     message: str
     student: StudentOut
     attendance: AttendanceOut
+    quota: "EnrollmentOut | None" = None
+    warnings: list[str] = []
 
 
 class ManualAttendanceIn(BaseModel):
@@ -157,6 +165,10 @@ class ManualAttendanceIn(BaseModel):
     check_out_at: datetime | None = None
     billable_hours: Decimal | None = Field(default=None, ge=0, le=24)
     note: str | None = None
+    enrollment_id: int | None = None  # None = pick automatically
+    no_package: bool = False  # True = pay-per-visit, don't link a package
+    fee: Decimal | None = Field(default=None, ge=0)
+    makeup_for_id: int | None = None
 
 
 class AttendanceEditIn(BaseModel):
@@ -166,6 +178,9 @@ class AttendanceEditIn(BaseModel):
     check_out_at: datetime | None = None
     billable_hours: Decimal | None = Field(default=None, ge=0, le=24)
     note: str | None = None
+    enrollment_id: int | None = None
+    fee: Decimal | None = Field(default=None, ge=0)
+    makeup_for_id: int | None = None
 
     @field_validator("reason")
     @classmethod
@@ -221,3 +236,115 @@ class StudentMonthOut(BaseModel):
     days_present: int
     total_hours: float
     records: list[AttendanceOut]
+
+
+# ---------- phase 2: courses / packages / quota ----------
+Money = Annotated[Decimal, PlainSerializer(lambda d: float(d), return_type=float)]
+
+
+class CourseIn(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+    subject: str | None = None
+    level: str | None = None
+    price: Decimal = Field(ge=0)
+    quota_unit: Literal["session", "hour"]
+    quota_amount: Decimal = Field(gt=0, le=10000)
+    valid_days: int | None = Field(default=None, gt=0, le=3650)
+    absent_deducts: bool = False
+    is_active: bool = True
+
+    _strip = field_validator("subject", "level", mode="before")(_strip_or_none)
+
+
+class CourseUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    subject: str | None = None
+    level: str | None = None
+    price: Decimal | None = Field(default=None, ge=0)
+    quota_unit: Literal["session", "hour"] | None = None
+    quota_amount: Decimal | None = Field(default=None, gt=0, le=10000)
+    valid_days: int | None = Field(default=None, gt=0, le=3650)
+    absent_deducts: bool | None = None
+    is_active: bool | None = None
+
+
+class CourseOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    name: str
+    subject: str | None
+    level: str | None
+    price: Money
+    quota_unit: str
+    quota_amount: Money
+    valid_days: int | None
+    absent_deducts: bool
+    is_active: bool
+
+
+class EnrollmentCreate(BaseModel):
+    course_id: int
+    price_paid: Decimal | None = Field(default=None, ge=0)  # default: course price
+    quota_total: Decimal | None = Field(default=None, gt=0)  # default: course quota
+    purchased_at: datetime | None = None  # naive = Bangkok; default now
+    note: str | None = None
+
+
+class EnrollmentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    student_id: int
+    course_id: int
+    quota_total: Money
+    price_paid: Money
+    purchased_at: UTCDateTime
+    expires_at: UTCDateTime | None
+    note: str | None
+    # computed
+    course_name: str = ""
+    subject: str | None = None
+    quota_unit: str = "session"
+    remaining: float = 0
+    used: float = 0
+    status: Literal["active", "low", "used_up", "expired"] = "active"
+    student_code: str | None = None
+    student_nickname: str | None = None
+
+
+class QuotaAdjustIn(BaseModel):
+    delta: Decimal = Field(description="positive adds quota, negative removes")
+    kind: Literal["adjust", "refund"] = "adjust"
+    note: str
+
+    @field_validator("delta")
+    @classmethod
+    def non_zero(cls, v: Decimal) -> Decimal:
+        if v == 0:
+            raise ValueError("จำนวนต้องไม่เป็น 0")
+        return v
+
+    @field_validator("note")
+    @classmethod
+    def note_required(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("ต้องระบุเหตุผล")
+        return v
+
+
+class LedgerOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    enrollment_id: int
+    delta: Money
+    reason: str
+    attendance_id: int | None
+    note: str | None
+    created_by: int
+    created_by_name: str | None = None
+    created_at: UTCDateTime
+    attend_date: date | None = None
+    balance: float = 0
+
+
+ScanOut.model_rebuild()

@@ -1,4 +1,4 @@
-# ระบบเช็คชื่อ ครูหมวย · KM Attendance (Phase 1)
+# ระบบเช็คชื่อ รร.สอนพิเศษครูหมวย · KM Attendance (Phase 1–2)
 
 ระบบสำหรับเจ้าหน้าที่ (staff/admin) ของโรงเรียนกวดวิชา: จัดการนักเรียน, ออก/พิมพ์บัตรนักเรียนที่มี QR,
 สแกนเช็คชื่อเข้า-ออกด้วยกล้องหรือเครื่องสแกน USB, เช็คชื่อแบบแมนนวล, แก้ไขเวลาพร้อมประวัติ และแดชบอร์ดปฏิทิน
@@ -29,16 +29,18 @@ backend/
     cli.py          # create-admin, forgotten-checkouts
   alembic/          # migrations (render_as_batch=True for SQLite)
   tests/            # pytest
-frontend/           # React app (pages: Login, Scan, Students, Dashboard, Card print)
+frontend/           # React app (pages: Login, Scan, Students + detail/packages, Courses, Dashboard, Card print)
 ```
 
 Request flow: `controller -> service -> repository -> SQLModel`. Services receive repositories through
 FastAPI dependencies (`app/deps.py`), so they can be unit-tested with real or fake repositories
 (see `tests/test_services_unit.py`).
 
-## Tables (Phase 1)
-`staff_users`, `students`, `student_cards`, `attendance`, `attendance_edits` — see `app/models.py`.
-Columns for later phases (`session_id`, `teacher_id`, `enrollment_id`, `makeup_for_id`, `fee`) already exist as nullable.
+## Tables
+- Phase 1: `staff_users`, `students`, `student_cards`, `attendance`, `attendance_edits`
+- Phase 2: `courses`, `enrollments` (a package a student bought), `quota_ledger` (append-only quota movements)
+
+See `app/models.py`. `attendance.enrollment_id` / `makeup_for_id` are checked in the service layer (no DB FK, to avoid rebuilding the attendance table in SQLite).
 
 ## Setup on Windows (dev)
 
@@ -85,6 +87,20 @@ npm run build
 - **Cards:** QR contains only a random token (`secrets.token_urlsafe`), no personal data. Reissuing (lost card) revokes the old card.
   Print from **Students → select → พิมพ์บัตร** (HTML, A4 2×5 cards of 85.6×54 mm; print at 100% with background graphics, or "Save as PDF").
   A server-side PDF (`/api/cards/pdf?student_ids=1,2`) and PNG preview also exist.
+
+## Phase 2: courses, packages and quota / คอร์ส แพ็กเกจ โควตา
+- **Course** = what you sell: name, subject (empty = pooled package for any subject), level, price, quota unit (`session` = ครั้ง or `hour` = ชั่วโมง), quota amount, valid days (empty = never expires), whether an absence deducts.
+- **Enrollment (package)** = a course sold to a student: quota and price can be changed at the sale (promotions). `expires_at` = start of the day after the last valid day (Bangkok).
+- **Quota ledger**: remaining = `SUM(delta)`. Rows: `purchase` (+quota), `attend` (−usage), `adjust` / `refund` (staff, reason required). Rows are never edited or deleted; corrections are new rows, so the history always explains the balance.
+- Status is computed: `active`, `low` (≤ 2 left), `used_up` (≤ 0), `expired`.
+- **Deduction**
+  - present → 1 session (booked at check-in) or `billable_hours` (booked when hours are known: check-out / manual entry)
+  - leave → 0 · absent → 1 session only if the course has "absent deducts"
+  - editing status / hours / package of an attendance writes compensating ledger rows to the right amount
+- **Which package?** packages valid on that day with quota left, soonest-expiring first; staff can change it in the edit dialog or choose it in manual check-in. No usable package → no deduction (pay-per-visit; staff can enter a `fee`).
+- **Several classes a day:** one attendance row per student per day *per package*. After a student checks out, the next scan (outside the duplicate window) checks in again only if they have another usable package not used today; otherwise "สแกนออกไปแล้ว".
+- **Make-up (ชดเชย):** manual check-in can point to a leave record (`makeup_for_id`); it uses that leave's package and deducts normally. A leave can be made up once.
+- Scan result shows the package and remaining quota with warnings (low / used up / expired / no package). The dashboard lists packages that need attention.
 
 ## Deploy on the home server with Tailscale
 

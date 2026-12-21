@@ -13,6 +13,9 @@ from app.services.attendance import AttendanceService
 from app.services.cards import CardService
 from app.services.photo_storage import PhotoStorage
 from app.services.students import StudentService
+from app.services.quota import QuotaService
+from app.repositories.enrollments import EnrollmentRepository
+from app.repositories.courses import CourseRepository
 from app.schemas import ManualAttendanceIn
 
 NOW = datetime(2026, 12, 21, 9, 0, tzinfo=timezone.utc)
@@ -23,7 +26,7 @@ def svcs(session, admin_user, tmp_path):
     students, cards, att = StudentRepository(session), CardRepository(session), AttendanceRepository(session)
     photos = PhotoStorage(tmp_path / "photos")
     return (StudentService(students, cards, photos), CardService(students, cards, photos),
-            AttendanceService(att, students, cards), admin_user.id)
+            AttendanceService(att, students, cards, QuotaService(EnrollmentRepository(session), CourseRepository(session), students)), admin_user.id)
 
 
 def test_scan_flow_via_services(svcs):
@@ -73,7 +76,7 @@ class FakeCardRepo:
 
 def test_scan_revoked_with_fakes():
     card = StudentCard(id=1, student_id=1, qr_token="t", issued_by=1, issued_at=NOW, revoked_at=NOW)
-    svc = AttendanceService(None, None, FakeCardRepo(card))  # type: ignore[arg-type]
+    svc = AttendanceService(None, None, FakeCardRepo(card), None)  # type: ignore[arg-type]
     with pytest.raises(Gone):
         svc.scan("t", 1, NOW)
     _ = Student  # keep import for readability

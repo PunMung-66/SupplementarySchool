@@ -12,14 +12,18 @@ from .db import get_session
 from .models import Role, StaffUser
 from .repositories.attendance import AttendanceRepository
 from .repositories.cards import CardRepository
+from .repositories.courses import CourseRepository
+from .repositories.enrollments import EnrollmentRepository
 from .repositories.students import StudentRepository
 from .repositories.users import UserRepository
 from .security import COOKIE_NAME, decode_user_id
 from .services.attendance import AttendanceService
 from .services.auth import AuthService
 from .services.cards import CardService
+from .services.courses import CourseService
 from .services.dashboard import DashboardService
 from .services.photo_storage import PhotoStorage
+from .services.quota import QuotaService
 from .services.students import StudentService
 
 SessionDep = Annotated[Session, Depends(get_session)]
@@ -43,6 +47,14 @@ def get_attendance_repo(s: SessionDep) -> AttendanceRepository:
     return AttendanceRepository(s)
 
 
+def get_course_repo(s: SessionDep) -> CourseRepository:
+    return CourseRepository(s)
+
+
+def get_enrollment_repo(s: SessionDep) -> EnrollmentRepository:
+    return EnrollmentRepository(s)
+
+
 def get_photo_storage() -> PhotoStorage:
     return PhotoStorage()
 
@@ -52,6 +64,8 @@ StudentRepoDep = Annotated[StudentRepository, Depends(get_student_repo)]
 CardRepoDep = Annotated[CardRepository, Depends(get_card_repo)]
 AttendanceRepoDep = Annotated[AttendanceRepository, Depends(get_attendance_repo)]
 PhotoDep = Annotated[PhotoStorage, Depends(get_photo_storage)]
+CourseRepoDep = Annotated[CourseRepository, Depends(get_course_repo)]
+EnrollmentRepoDep = Annotated[EnrollmentRepository, Depends(get_enrollment_repo)]
 
 
 # ---------- services ----------
@@ -67,8 +81,21 @@ def get_card_service(students: StudentRepoDep, cards: CardRepoDep, photos: Photo
     return CardService(students, cards, photos)
 
 
-def get_attendance_service(att: AttendanceRepoDep, students: StudentRepoDep, cards: CardRepoDep) -> AttendanceService:
-    return AttendanceService(att, students, cards)
+def get_course_service(courses: CourseRepoDep) -> CourseService:
+    return CourseService(courses)
+
+
+def get_quota_service(enr: EnrollmentRepoDep, courses: CourseRepoDep, students: StudentRepoDep) -> QuotaService:
+    return QuotaService(enr, courses, students)
+
+
+CourseServiceDep = Annotated[CourseService, Depends(get_course_service)]
+QuotaServiceDep = Annotated[QuotaService, Depends(get_quota_service)]
+
+
+def get_attendance_service(att: AttendanceRepoDep, students: StudentRepoDep, cards: CardRepoDep,
+                           quota: QuotaServiceDep) -> AttendanceService:
+    return AttendanceService(att, students, cards, quota)
 
 
 AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]

@@ -29,3 +29,7 @@ class BaseRepository(Generic[T]):
 
     def refresh(self, obj: SQLModel) -> None:
         self.session.refresh(obj)
+
+    def flush(self) -> None:
+        """Send pending inserts so new rows get their ids (no commit)."""
+        self.session.flush()

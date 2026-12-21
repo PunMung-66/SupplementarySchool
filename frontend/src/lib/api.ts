@@ -13,10 +13,12 @@ export interface Attendance {
   check_in_at: string | null; check_out_at: string | null; billable_hours: number | null; fee: number | null;
   note: string | null; created_by: number; created_at: string; forgot_checkout: boolean; edited: boolean;
   student_code: string | null; student_nickname: string | null; student_name: string | null;
+  enrollment_id: number | null; makeup_for_id: number | null;
+  course_name: string | null; quota_unit: QuotaUnit | null; quota_remaining: number | null; quota_status: PackageStatus | null;
 }
 export interface ScanResult {
   action: "check_in" | "check_out" | "duplicate" | "already_checked_out";
-  message: string; student: Student; attendance: Attendance;
+  message: string; student: Student; attendance: Attendance; quota: Enrollment | null; warnings: string[];
 }
 export interface DaySummary { date: string; present: number; leave: number; absent: number; forgot_checkout: number }
 export interface MonthSummary { year: number; month: number; days: DaySummary[]; total_present: number }
@@ -25,6 +27,38 @@ export interface StudentMonth { student: Student; year: number; month: number; d
 export interface AttendanceEdit {
   id: number; attendance_id: number; field: string; old_value: string | null; new_value: string | null;
   reason: string; edited_by: number; edited_by_name: string | null; edited_at: string;
+}
+
+export type QuotaUnit = "session" | "hour";
+export type PackageStatus = "active" | "low" | "used_up" | "expired";
+export interface Course {
+  id: number; name: string; subject: string | null; level: string | null; price: number;
+  quota_unit: QuotaUnit; quota_amount: number; valid_days: number | null; absent_deducts: boolean; is_active: boolean;
+}
+export interface Enrollment {
+  id: number; student_id: number; course_id: number; quota_total: number; price_paid: number;
+  purchased_at: string; expires_at: string | null; note: string | null;
+  course_name: string; subject: string | null; quota_unit: QuotaUnit; remaining: number; used: number; status: PackageStatus;
+  student_code: string | null; student_nickname: string | null;
+}
+export interface LedgerRow {
+  id: number; enrollment_id: number; delta: number; reason: "purchase" | "attend" | "adjust" | "refund";
+  attendance_id: number | null; note: string | null; created_by: number; created_by_name: string | null;
+  created_at: string; attend_date: string | null; balance: number;
+}
+
+export const UNIT_LABEL: Record<QuotaUnit, string> = { session: "ครั้ง", hour: "ชม." };
+export const PACKAGE_STATUS: Record<PackageStatus, { label: string; variant: "success" | "warning" | "danger" | "muted" }> = {
+  active: { label: "ใช้งานได้", variant: "success" },
+  low: { label: "ใกล้หมด", variant: "warning" },
+  used_up: { label: "หมดแล้ว", variant: "danger" },
+  expired: { label: "หมดอายุ", variant: "muted" },
+};
+export const LEDGER_REASON: Record<LedgerRow["reason"], string> = { purchase: "ซื้อแพ็กเกจ", attend: "เรียน", adjust: "ปรับยอด", refund: "คืนเงิน" };
+
+export function fmtQuota(n: number | null | undefined, unit: QuotaUnit | null | undefined): string {
+  if (n == null) return "-";
+  return `${Number.isInteger(n) ? n : n.toFixed(1)} ${unit ? UNIT_LABEL[unit] : ""}`.trim();
 }
 
 export class ApiError extends Error {
@@ -62,4 +96,5 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
 export const STATUS_LABEL: Record<AttStatus, string> = { present: "มาเรียน", leave: "ลา", absent: "ขาด" };
 export const FIELD_LABEL: Record<string, string> = {
   status: "สถานะ", check_in_at: "เวลาเข้า", check_out_at: "เวลาออก", billable_hours: "ชั่วโมงที่คิด", note: "หมายเหตุ",
+  enrollment_id: "แพ็กเกจ", fee: "ค่าเรียน (รายครั้ง)", makeup_for_id: "ชดเชยของวันลา",
 };
