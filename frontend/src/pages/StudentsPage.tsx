@@ -310,7 +310,7 @@ function PayBadge({ o }: { o: Outstanding | undefined }) {
 }
 
 /** Previous / next and page numbers (with … for long lists). */
-function Pager({ page, total, size, onPage }: { page: number; total: number; size: number; onPage: (p: number) => void }) {
+export function Pager({ page, total, size, onPage }: { page: number; total: number; size: number; onPage: (p: number) => void }) {
   const pages = Math.max(1, Math.ceil(total / size));
   const nums = [...new Set([1, page - 1, page, page + 1, pages])].filter((n) => n >= 1 && n <= pages).sort((a, b) => a - b);
   const from = total ? (page - 1) * size + 1 : 0;

@@ -23,7 +23,7 @@ from ..repositories.enrollments import EnrollmentRepository
 from ..repositories.payments import PaymentRepository
 from ..repositories.schedule import ClassRepository, TeacherRepository
 from ..repositories.students import StudentRepository
-from ..schemas import EnrollmentCreate, EnrollmentOut, EnrollmentUpdate, LedgerOut, QuotaAdjustIn, RemoveOut
+from ..schemas import EndCourseOut, EnrollmentCreate, EnrollmentOut, EnrollmentUpdate, LedgerOut, QuotaAdjustIn, RemoveOut
 from ..timeutil import local_date, local_tz, to_utc
 from .money import r2, summarize
 
@@ -41,6 +41,8 @@ def valid_on(enr: Enrollment, day: date) -> bool:
 
 
 def status_of(enr: Enrollment, remaining: Decimal, now: datetime) -> str:
+    if enr.ended_at is not None:
+        return "ended"
     if enr.expires_at is not None and now >= enr.expires_at:
         return "expired"
     if remaining <= 0:
@@ -107,6 +109,11 @@ class QuotaService:
                 o.unit_price, o.paid_total, o.refunded, o.outstanding = r2(ps.unit_price), r2(ps.paid_total), r2(ps.refunded), r2(ps.outstanding)
                 o.pay_status, o.paid_units = ps.status, float(round(ps.paid_units, 2))
                 o.uncovered_units, o.uncovered_value = float(round(ps.uncovered_units, 2)), r2(ps.uncovered_value)
+                if e.ended_at is not None:  # ended: only what was used counts, the unused part was refunded
+                    o.used = float(round(ps.used_units, 2))
+                    o.outstanding = r2(ps.uncovered_value)
+                    net = ps.paid_total - ps.refunded
+                    o.pay_status = "paid" if ps.uncovered_value <= 0 else ("partial" if net > 0 else "unpaid")
             out.append(o)
         return out
 
@@ -124,18 +131,18 @@ class QuotaService:
         out = []
         for o in self.describe(self.enrollments.all(), now):
             student = self.students.get(o.student_id)
-            if student is None or student.status != "active" or o.status == "active" or o.is_archived:
+            if student is None or student.status != "active" or o.status in ("active", "ended") or o.is_archived:
                 continue
             if o.status == "expired" and o.expires_at and o.expires_at < now - timedelta(days=recent_days):
                 continue
             out.append(o)
         return sorted(out, key=lambda o: (o.status != "used_up", o.remaining))
 
-    def remaining(self, now: datetime, q: str | None = None) -> list[EnrollmentOut]:
+    def remaining(self, now: datetime, q: str | None = None) -> list[EnrollmentOut]:  # noqa: C901
         """What each active student has left, per course: used up / expired / low first, then by what is left.
         A used-up or expired course is left out once the student has a newer one of the same course."""
         from .search import matches
-        out = [o for o in self.describe(self.enrollments.all(), now) if not o.is_archived]
+        out = [o for o in self.describe(self.enrollments.all(), now) if not o.is_archived and o.status != "ended"]
         students = self.students.by_ids({o.student_id for o in out})
         live = {(o.student_id, o.course_id) for o in out if o.status in ("active", "low")}
         rank = {"used_up": 0, "expired": 1, "low": 2, "active": 3}
@@ -166,7 +173,7 @@ class QuotaService:
     def usable(self, student_id: int, day: date, exclude: set[int] = frozenset()) -> list[Enrollment]:
         """Packages valid on `day` with quota left, soonest-expiring first."""
         items = [e for e in self.enrollments.for_student(student_id)
-                 if e.id not in exclude and not e.is_archived and valid_on(e, day)]
+                 if e.id not in exclude and not e.is_archived and e.ended_at is None and valid_on(e, day)]
         remaining = self.enrollments.remaining_for({e.id for e in items})
         items = [e for e in items if remaining[e.id] > 0]
         far = datetime.max.replace(tzinfo=day_start(day).tzinfo)
@@ -264,6 +271,51 @@ class QuotaService:
         r.save(enr)
         return RemoveOut(deleted=False, archived=True,
                          message="ซ่อนคอร์สนี้แล้ว (มีการเช็คชื่อหรือการจ่ายเงิน จึงเก็บไว้ในประวัติ)")
+
+    def takers(self, course_id: int, now: datetime) -> list[str]:
+        """Nicknames of (not deleted) students still taking a course: not ended, quota left, not expired."""
+        items = [e for e in self.enrollments.all() if e.course_id == course_id and not e.is_archived and e.ended_at is None]
+        names = []
+        for o in self.describe(items, now):
+            st = self.students.get(o.student_id)
+            if st is not None and not st.is_archived and o.status in ("active", "low"):
+                names.append(o.student_nickname or "")
+        return sorted(set(names))
+
+    # ---------- ending a course early ----------
+    def end_preview(self, enrollment_id: int, now: datetime) -> EndCourseOut:
+        """Paid vs used (check-ins x price per session / hour): the refund, or what is still owed."""
+        enr = self.get(enrollment_id)
+        d = self.describe([enr], now)[0]
+        net = Decimal(str(d.paid_total)) - Decimal(str(d.refunded))
+        used_units = self.payments.used_units({enr.id}).get(enr.id, ZERO) if self.payments else Decimal(str(d.used))
+        used_value = (Decimal(used_units) * Decimal(str(d.unit_price))).quantize(Decimal("0.01"))
+        diff = net - used_value
+        return EndCourseOut(
+            enrollment_id=enr.id, course_name=d.course_name, price=d.price, paid=float(net), used_units=float(used_units),
+            unit=d.quota_unit, unit_price=d.unit_price, used_value=float(used_value), remaining=max(d.remaining, 0),
+            refund=float(max(diff, ZERO)), owed=float(max(-diff, ZERO)), ended=enr.ended_at is not None,
+        )
+
+    def end(self, enrollment_id: int, user_id: int, now: datetime, note: str | None = None) -> EndCourseOut:
+        """End a course now: what is left is taken off; money for the unused part is refunded
+        (a refund row, so cash and revenue reports stay right); used but unpaid stays owed in Payments."""
+        enr = self.get(enrollment_id)
+        if enr.ended_at is not None:
+            raise Invalid("คอร์สนี้จบไปแล้ว")
+        p = self.end_preview(enrollment_id, now)
+        why = (note or "").strip() or "จบคอร์ส"
+        if p.remaining > 0:
+            self.enrollments.add_ledger(QuotaLedger(enrollment_id=enr.id, delta=-Decimal(str(p.remaining)),
+                                                    reason=LedgerReason.adjust.value, note=why, created_by=user_id, created_at=now))
+        if p.refund > 0:
+            self.enrollments.add_ledger(QuotaLedger(enrollment_id=enr.id, delta=ZERO, reason=LedgerReason.refund.value,
+                                                    amount=Decimal(str(p.refund)), note=f"{why}: คืนเงินส่วนที่ไม่ได้เรียน",
+                                                    created_by=user_id, created_at=now))
+        enr.ended_at = now
+        self.enrollments.save(enr)
+        p.ended, p.remaining = True, 0
+        return p
 
     def adjust(self, enrollment_id: int, data: QuotaAdjustIn, user_id: int, now: datetime) -> Enrollment:
         enr = self.get(enrollment_id)

@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Query
 
 from ..deps import DashboardServiceDep, NowDep, ReportServiceDep, StaffDep
-from ..schemas import CheckinRow, CourseBoardRow, DayDetailOut, MonthSummaryOut, StudentMonthOut
+from ..schemas import CheckinRow, CourseBoardRow, DayDetailOut, MonthRecordsOut, MonthSummaryOut, StudentMonthOut
 from ..timeutil import local_date
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
@@ -25,6 +25,20 @@ def day_detail(day: date, _: StaffDep, svc: DashboardServiceDep, now: NowDep, q:
     """Counts for the day, and its records (filtered by `q`: name, code, course, teacher, note;
     course_id: 0 = pay-per-visit, -1 = course not chosen yet)."""
     return svc.day(day, now, q, course_id)
+
+
+@router.get("/records", response_model=MonthRecordsOut)
+def month_records(year: int, month: int, _: StaffDep, svc: DashboardServiceDep, rep: ReportServiceDep, now: NowDep,
+                  q: str | None = None, course_id: int | None = None, student_id: int | None = None,
+                  day: date | None = None, page: int = 1, page_size: int = 20):
+    """All check-ins of a month (or of one `day` in it), newest first, 20 a page, with used / amount / paid."""
+    out = svc.month_records(year, month, now, q, course_id, student_id, day, page, page_size)
+    if out.items:
+        days = [r.attend_date for r in out.items]
+        start, end = min(days), max(days)
+        ids = {r.id for r in out.items}
+        out.money = [m for m in rep.checkins(start, end).rows if m.attendance_id in ids]
+    return out
 
 
 @router.get("/day-revenue", response_model=list[CheckinRow])

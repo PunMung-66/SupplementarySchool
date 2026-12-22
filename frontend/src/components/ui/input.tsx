@@ -32,7 +32,7 @@ export function Label({ className, ...props }: React.LabelHTMLAttributes<HTMLLab
 
 /** A form field. `required` shows a red * after the label; `error` shows a red message under the input. */
 export function Field({ label, children, className, required, error, hint }: {
-  label: string; children: React.ReactNode; className?: string; required?: boolean; error?: string | null; hint?: string;
+  label: React.ReactNode; children: React.ReactNode; className?: string; required?: boolean; error?: string | null; hint?: string;
 }) {
   return (
     <div className={cn("space-y-1", className)}>

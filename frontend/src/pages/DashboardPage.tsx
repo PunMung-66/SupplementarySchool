@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, ClipboardEdit, Pencil, Trash2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, ClipboardEdit, Pencil, RefreshCw, Trash2, X } from "lucide-react";
 import { Link } from "react-router-dom";
 import { api, baht, fmtQuota, STATUS_LABEL, type MissingFee, type Outstanding, type Attendance, type CheckinRow, type Course, type DayDetail, type Enrollment, PAY_STATUS, type PayStatus, type MonthSummary, type Student, type StudentMonth, type Teacher } from "@/lib/api";
 import { CourseAssign, useUsableCourses } from "@/components/CourseAssign";
@@ -15,7 +15,9 @@ import { Select } from "@/components/ui/input";
 import { Table, TBody, THead, Td, Th } from "@/components/ui/table";
 import { confirmDelete, deleteAttendance, EditAttendanceDialog, ManualCheckinDialog } from "@/components/AttendanceDialogs";
 import { SearchBox } from "@/components/SearchBox";
-import { Input } from "@/components/ui/input";
+import { DateInput, Input } from "@/components/ui/input";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Pager } from "@/pages/StudentsPage";
 import { cn } from "@/lib/utils";
 
 export default function DashboardPage() {
@@ -28,6 +30,7 @@ export default function DashboardPage() {
   const [studentId, setStudentId] = useState<number | null>(null);
   const [studentMonth, setStudentMonth] = useState<StudentMonth | null>(null);
   const [forgotten, setForgotten] = useState<Attendance[]>([]);
+  const [dayOpen, setDayOpen] = useState(false);
   const [dayMoney, setDayMoney] = useState<Map<number, DayMoney>>(new Map());
   const [editing, setEditing] = useState<Attendance | null>(null);
   const [manual, setManual] = useState(false);
@@ -114,6 +117,7 @@ export default function DashboardPage() {
           <option value="">All students</option>
           {students.map((s) => <option key={s.id} value={s.id}>{s.nickname} · {s.first_name} ({s.student_code})</option>)}
         </Select>
+        <Button variant="outline" size="icon" onClick={() => void reload()} title="Reload data" aria-label="Reload data"><RefreshCw className="h-4 w-4" /></Button>
       </div>
 
       <div className="grid gap-3 sm:grid-cols-4">
@@ -172,7 +176,7 @@ export default function DashboardPage() {
                 const sr = studentDays.get(d);
                 const highlighted = studentId ? sr?.status === "present" : false;
                 return (
-                  <button key={d} onClick={() => setSelectedDay(d)}
+                  <button key={d} onClick={() => { setSelectedDay(d); setDayOpen(true); }} title="กดเพื่อดู/แก้เช็คชื่อของวันนี้"
                     className={cn(
                       "flex min-h-14 flex-col items-start rounded-lg border p-1.5 text-left transition hover:border-primary",
                       d === selectedDay ? "border-primary ring-2 ring-primary/30" : "border-border",
@@ -194,10 +198,15 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>Check-ins · {fmtThaiDate(selectedDay)}</CardTitle>
-            <div className="text-sm text-muted-foreground">แก้ไขหรือลบได้ที่นี่เลย · ราคา = ค่าคอร์สที่ใช้ไป (ราคาต่อครั้ง/ชม.) หรือค่าเรียนรายครั้ง</div>
+        <MonthCheckins ym={ym} courseF={courseF} studentId={studentId} teachers={teachers} refreshKey={remainingKey}
+          onEdit={setEditing} onDelete={(r) => void remove(r)} onChanged={() => void reload()} />
+      </div>
+
+      <Dialog open={dayOpen} onOpenChange={setDayOpen}>
+        <DialogContent className="max-h-[90vh] w-[95vw] max-w-6xl overflow-y-auto p-0">
+          <DialogHeader className="p-4 pb-0">
+            <DialogTitle>Check-ins · {fmtThaiDate(selectedDay)}</DialogTitle>
+            <DialogDescription>แก้ไขหรือลบได้ที่นี่เลย · ราคา = ค่าคอร์สที่ใช้ไป (ราคาต่อครั้ง/ชม.) หรือค่าเรียนรายครั้ง</DialogDescription>
             {day && (
               <div className="flex gap-2 text-sm">
                 <Badge variant="success">Present {day.present}</Badge>
@@ -206,14 +215,18 @@ export default function DashboardPage() {
                 {day.forgot_checkout > 0 && <Badge variant="warning">No check-out {day.forgot_checkout}</Badge>}
               </div>
             )}
-            <SearchBox onSearch={onDaySearch} placeholder="Search student, course…" className="max-w-none pt-2" />
-          </CardHeader>
-          <CardContent className="p-0">
+            <div className="flex flex-wrap items-center gap-2 pt-2">
+              <SearchBox onSearch={onDaySearch} placeholder="Search student, course…" />
+              <span className="mr-auto" />
+              <Button onClick={() => setManual(true)}><ClipboardEdit className="h-4 w-4" />Manual check-in ({fmtThaiDate(selectedDay)})</Button>
+            </div>
+          </DialogHeader>
+          <div className="overflow-x-auto pb-2">
             <RecordsTable records={(day?.records ?? []).filter((r) => !studentId || r.student_id === studentId)} teachers={teachers}
               money={dayMoney} onEdit={setEditing} onDelete={(r) => void remove(r)} onChanged={() => void reload()} />
-          </CardContent>
-        </Card>
-      </div>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {forgotten.length > 0 && (
         <Card className="border-amber-300">
@@ -458,18 +471,21 @@ function MoneyCells({ r, m }: { r: Attendance; m: DayMoney | undefined }) {
 /** What each active student has left, per course: used up / expired / low first. */
 function RemainingCard({ refreshKey }: { refreshKey: number }) {
   const [rows, setRows] = useState<Enrollment[] | null>(null);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
   const [q, setQ] = useState("");
-  const onSearch = useCallback((v: string) => setQ(v), []);
+  const onSearch = useCallback((v: string) => { setQ(v); setPage(1); }, []);
   useEffect(() => {
-    void api<Enrollment[]>(`/api/enrollments/remaining${q ? `?q=${encodeURIComponent(q)}` : ""}`).then(setRows);
-  }, [q, refreshKey]);
-  const TONE = { used_up: "danger", expired: "danger", low: "warning", active: "success" } as const;
-  const LABEL = { used_up: "หมดแล้ว", expired: "หมดอายุ", low: "ใกล้หมด", active: "ปกติ" } as const;
+    const params = new URLSearchParams({ page: String(page), page_size: "20", ...(q ? { q } : {}) });
+    void api<{ items: Enrollment[]; total: number }>(`/api/enrollments/remaining?${params}`).then((r) => { setRows(r.items); setTotal(r.total); });
+  }, [q, page, refreshKey]);
+  const TONE = { used_up: "danger", expired: "danger", low: "warning", active: "success", ended: "muted" } as const;
+  const LABEL = { used_up: "หมดแล้ว", expired: "หมดอายุ", low: "ใกล้หมด", active: "ปกติ", ended: "จบคอร์ส" } as const;
   return (
     <Card>
       <CardHeader>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle>Courses left per student{rows && ` (${rows.length})`}</CardTitle>
+          <CardTitle>Courses left per student ({total})</CardTitle>
           <SearchBox onSearch={onSearch} placeholder="Search student, course…" />
         </div>
         <div className="text-sm text-muted-foreground">นักเรียนแต่ละคนเหลือคอร์สอีกเท่าไร · คนที่หมดแล้ว หมดอายุ หรือใกล้หมดขึ้นก่อน</div>
@@ -490,6 +506,49 @@ function RemainingCard({ refreshKey }: { refreshKey: number }) {
             {rows && !rows.length && <tr><Td colSpan={5} className="py-8 text-center text-muted-foreground">ไม่มีคอร์ส</Td></tr>}
           </TBody>
         </Table>
+        <Pager page={page} total={total} size={20} onPage={setPage} />
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Every check-in of the month in the calendar, newest first, 20 a page: search a student, pick a day, edit right here. */
+function MonthCheckins({ ym, courseF, studentId, teachers, refreshKey, onEdit, onDelete, onChanged }: {
+  ym: { y: number; m: number }; courseF: string; studentId: number | null; teachers: Teacher[]; refreshKey: number;
+  onEdit: (r: Attendance) => void; onDelete: (r: Attendance) => void; onChanged: () => void;
+}) {
+  const [q, setQ] = useState("");
+  const [day, setDay] = useState("");
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState<{ items: Attendance[]; total: number; money: CheckinRow[] } | null>(null);
+  const onSearch = useCallback((v: string) => { setQ(v); setPage(1); }, []);
+  const monthKey = `${ym.y}-${String(ym.m).padStart(2, "0")}`;
+  useEffect(() => { setPage(1); setDay(""); }, [monthKey]);
+  useEffect(() => { setPage(1); }, [courseF, studentId]);
+  useEffect(() => {
+    const params = new URLSearchParams({ year: String(ym.y), month: String(ym.m), page: String(page), page_size: "20" });
+    if (q) params.set("q", q);
+    if (day && day.startsWith(monthKey)) params.set("day", day);
+    if (courseF) params.set("course_id", courseF);
+    if (studentId) params.set("student_id", String(studentId));
+    void api<{ items: Attendance[]; total: number; money: CheckinRow[] }>(`/api/dashboard/records?${params}`).then(setData);
+  }, [ym, monthKey, q, day, page, courseF, studentId, refreshKey]);
+  const money = useMemo(() => sumMoney(data?.money ?? []), [data]);
+  return (
+    <Card>
+      <CardHeader>
+        <div className="flex flex-wrap items-center gap-2">
+          <CardTitle className="mr-auto">Check-ins · {THAI_MONTHS[ym.m - 1]} {ym.y + 543} ({data?.total ?? 0})</CardTitle>
+          <SearchBox onSearch={onSearch} placeholder="Search student, course, teacher…" />
+          <DateInput value={day} onChange={(v) => { setDay(v ?? ""); setPage(1); }} className="w-40" aria-label="Day" />
+          {day && <Button variant="ghost" size="sm" onClick={() => { setDay(""); setPage(1); }}><X className="h-4 w-4" />All days</Button>}
+        </div>
+        <div className="text-sm text-muted-foreground">เช็คชื่อทั้งเดือน แก้ไขหรือลบได้เลย ไม่ต้องเปิดทีละวัน · กดวันในปฏิทินเพื่อดูเฉพาะวันนั้น</div>
+      </CardHeader>
+      <CardContent className="p-0">
+        <RecordsTable records={data?.items ?? []} teachers={teachers} money={money} showDate
+          onEdit={onEdit} onDelete={onDelete} onChanged={onChanged} />
+        <Pager page={page} total={data?.total ?? 0} size={20} onPage={setPage} />
       </CardContent>
     </Card>
   );

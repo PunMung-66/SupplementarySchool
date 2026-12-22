@@ -3,7 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, Response
 
-from ..deps import CardServiceDep, NowDep, QuotaServiceDep, StaffDep, StudentServiceDep
+from ..deps import CardServiceDep, NowDep, PaymentServiceDep, QuotaServiceDep, StaffDep, StudentServiceDep
 from ..schemas import CardOut, StudentCreate, StudentOut, StudentPageOut, StudentUpdate
 
 router = APIRouter(prefix="/api", tags=["students"])
@@ -37,6 +37,14 @@ def create_student(data: StudentCreate, user: StaffDep, svc: StudentServiceDep, 
 @router.get("/students/{student_id}", response_model=StudentOut)
 def get_student(student_id: int, _: StaffDep, svc: StudentServiceDep):
     return svc.to_out(svc.get(student_id))
+
+
+@router.delete("/students/{student_id}", response_model=StudentOut)
+def delete_student(student_id: int, _: StaffDep, svc: StudentServiceDep, pay: PaymentServiceDep, now: NowDep):
+    """Delete (archive) a student: gone from lists and check-in, records kept. Refused while money is owed."""
+    st = svc.get(student_id)
+    owed = sum(r.outstanding for r in pay.board(now, True, st.student_code) if r.student_id == st.id)
+    return svc.to_out(svc.archive(student_id, owed, now))
 
 
 @router.patch("/students/{student_id}", response_model=StudentOut)

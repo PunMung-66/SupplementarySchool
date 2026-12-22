@@ -95,10 +95,14 @@ def test_delete_with_history_archives(client, clock, teacher, room, make_class, 
     c = make_course(name="คณิต", teacher_id=t["id"])
     make_class(t["id"], course_id=c["id"], room_id=ra["id"])
     s = make_student()
-    sell(s["id"], c["id"])
+    e = sell(s["id"], c["id"])
     clock.set(2026, 12, 21, 9, 0)
     rec = client.post("/api/scan", json={"student_id": s["id"], "teacher_id": t["id"]}).json()["attendance"]
     assert rec["teacher_name"] == "หมวย"
+    # a course can't be deleted while a student is still taking it
+    r = client.delete(f"/api/courses/{c['id']}")
+    assert r.status_code == 422 and "มิว" in r.json()["detail"]
+    assert client.post(f"/api/enrollments/{e['id']}/end", json={}).status_code == 200
     for url, listing, name_key in ((f"/api/teachers/{t['id']}", "/api/teachers", "name"),
                                    (f"/api/courses/{c['id']}", "/api/courses", "name"),
                                    (f"/api/rooms/{ra['id']}", "/api/rooms", "name")):

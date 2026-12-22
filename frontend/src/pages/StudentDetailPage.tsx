@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, ArrowRightLeft, Camera, History, Pencil, Plus, SlidersHorizontal, Trash2, Wallet } from "lucide-react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { ArrowLeft, Camera, CircleStop, History, Pencil, Plus, SlidersHorizontal, Trash2, Wallet } from "lucide-react";
 import {
   api, baht, fmtQuota, LEDGER_REASON, PAY_METHOD, PAY_STATUS, STATUS_LABEL, UNIT_LABEL,
-  type Coverage, type PayMethod, type Course, type Enrollment, type LedgerRow, type Student, type StudentMonth,
+  type Coverage, type PayMethod, type Course, type EndCourse, type Enrollment, type LedgerRow, type Student, type StudentMonth,
 } from "@/lib/api";
 import { fmtDateOf, fmtDateTime, fmtThaiDate, fmtTime, hoursLabel, THAI_MONTHS, todayBkk } from "@/lib/time";
-import { useFeedback, useRemove } from "@/components/feedback";
+import { useFeedback } from "@/components/feedback";
 import { StudentFormDialog } from "@/pages/StudentsPage";
 import { PaymentActions } from "@/components/PaymentActions";
 import { Button } from "@/components/ui/button";
@@ -18,6 +18,7 @@ import { Table, TBody, THead, Td, Th } from "@/components/ui/table";
 import { StudentAvatar } from "@/components/StudentAvatar";
 import { StatusDot } from "@/components/StatusDot";
 import { PackageBadge } from "@/components/PackageBadge";
+import { TypeToConfirmDialog } from "@/components/TypeToConfirm";
 
 /** expires_at is the first instant the course is invalid -> the last valid day (ISO date) */
 const lastValidIso = (iso: string | null) => (iso ? todayBkk(new Date(new Date(iso).getTime() - 1)) : "");
@@ -35,7 +36,10 @@ export default function StudentDetailPage() {
   const [editPkg, setEditPkg] = useState<Enrollment | null>(null);
   const [editInfo, setEditInfo] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
-  const [switching, setSwitching] = useState<Enrollment | null>(null);
+  const [ending, setEnding] = useState<Enrollment | null>(null);
+  const [deletingPkg, setDeletingPkg] = useState<Enrollment | null>(null);
+  const [deletingStudent, setDeletingStudent] = useState(false);
+  const navigate = useNavigate();
   const { toast, confirm } = useFeedback();
   const photoInput = useRef<HTMLInputElement>(null);
   async function uploadPhoto(file: File) {
@@ -52,7 +56,7 @@ export default function StudentDetailPage() {
     try { await api(`/api/students/${id}/photo`, { method: "DELETE" }); toast("ลบรูปแล้ว"); await load(); }
     catch (e) { toast((e as Error).message, "error"); }
   }
-  const remove = useRemove();
+
   const today = todayBkk();
   const [y, m] = [Number(today.slice(0, 4)), Number(today.slice(5, 7))];
 
@@ -95,7 +99,10 @@ export default function StudentDetailPage() {
             {student.note && <div className="text-sm">{student.note}</div>}
             {student.status !== "active" && <Badge variant="muted">Inactive</Badge>}
           </div>
-          <Button variant="outline" className="ml-auto self-start" onClick={() => setEditInfo(true)}><Pencil className="h-4 w-4" />Edit info</Button>
+          <div className="ml-auto flex gap-2 self-start">
+            <Button variant="outline" onClick={() => setEditInfo(true)}><Pencil className="h-4 w-4" />Edit info</Button>
+            <Button variant="ghost" className="text-destructive" onClick={() => setDeletingStudent(true)}><Trash2 className="h-4 w-4" />Delete student</Button>
+          </div>
         </CardContent>
       </Card>
 
@@ -135,14 +142,14 @@ export default function StudentDetailPage() {
                   </Td>
                   <Td><PaymentCell pkg={p} onClick={() => setPayOf(p)} /></Td>
                   <Td className="whitespace-nowrap text-right">
-                    {!p.is_archived && <Button size="sm" variant="outline" onClick={() => setSwitching(p)} title="เปลี่ยนเป็นคอร์สอื่น (เช็คชื่อเก่ายังอยู่กับคอร์สเดิม)"><ArrowRightLeft className="h-4 w-4" />Change</Button>}
-                    {!p.is_archived && <Button size="sm" variant="ghost" onClick={() => setEditPkg(p)} title="Edit" aria-label="Edit"><Pencil className="h-4 w-4" /></Button>}
+                    {!p.is_archived && !p.ended_at && <Button size="sm" variant="outline" onClick={() => setEnding(p)} title="จบคอร์สนี้ คิดยอดที่เรียนไปจริง แล้วคืนเงินส่วนที่เหลือ (หรือเก็บส่วนที่ยังค้าง)"><CircleStop className="h-4 w-4" />End course</Button>}
+                    {!p.is_archived && !p.ended_at && <Button size="sm" variant="ghost" onClick={() => setEditPkg(p)} title="Edit" aria-label="Edit"><Pencil className="h-4 w-4" /></Button>}
                     <Button size="sm" variant="ghost" onClick={() => setPayOf(p)} title="Payments" aria-label="Payments"><Wallet className="h-4 w-4" /></Button>
                     <Button size="sm" variant="ghost" onClick={() => setLedgerOf(p)} title="History" aria-label="History"><History className="h-4 w-4" /></Button>
-                    {!p.is_archived && <Button size="sm" variant="ghost" onClick={() => setAdjusting(p)} title="Adjust hours" aria-label="Adjust"><SlidersHorizontal className="h-4 w-4" /></Button>}
+                    {!p.is_archived && !p.ended_at && <Button size="sm" variant="ghost" onClick={() => setAdjusting(p)} title="Adjust hours" aria-label="Adjust"><SlidersHorizontal className="h-4 w-4" /></Button>}
                     {!p.is_archived && (
                       <Button size="sm" variant="ghost" className="text-destructive" aria-label={`Remove ${p.course_name}`}
-                        onClick={async () => { if (await remove(`/api/enrollments/${p.id}`, "course from this student", p.course_name)) void load(); }}>
+                        onClick={() => setDeletingPkg(p)}>
                         <Trash2 className="h-4 w-4" />
                       </Button>
                     )}
@@ -190,7 +197,31 @@ export default function StudentDetailPage() {
       )}
 
       {selling && <SellDialog studentId={student.id} onClose={() => setSelling(false)} onSaved={() => { setSelling(false); void load(); }} />}
-      {switching && <SellDialog studentId={student.id} replacing={switching} onClose={() => setSwitching(null)} onSaved={() => { setSwitching(null); void load(); }} />}
+      {ending && <EndCourseDialog pkg={ending} onClose={() => setEnding(null)} onDone={() => { setEnding(null); void load(); }} />}
+      {deletingPkg && (
+        <TypeToConfirmDialog title={`Remove ${deletingPkg.course_name}?`} name={deletingPkg.course_name}
+          body={<p>เอาคอร์สนี้ออกจาก {student.nickname} · ถ้าเคยเช็คชื่อหรือจ่ายเงินแล้ว ระบบจะซ่อนไว้ (ประวัติและรายงานยังอยู่) · ถ้าเรียนไม่ครบ ควรใช้ <b>End course</b> เพื่อคิดเงินคืนแทน</p>}
+          onClose={() => setDeletingPkg(null)}
+          onConfirm={async () => {
+            const r = await api<{ message: string }>(`/api/enrollments/${deletingPkg.id}`, { method: "DELETE" });
+            toast(r.message);
+            setDeletingPkg(null);
+            await load();
+          }} />
+      )}
+      {deletingStudent && (
+        <TypeToConfirmDialog title={`Delete ${student.nickname}?`} name={student.nickname}
+          body={<>
+            <p>นักเรียนจะหายจากรายชื่อ การค้นหา และการเช็คชื่อ แต่ประวัติเช็คชื่อ การจ่ายเงิน และรายงานยังเก็บไว้ (รายได้และค่าสอนครูไม่เปลี่ยน)</p>
+            <p>ถ้ายังค้างจ่ายอยู่จะลบไม่ได้ ต้องเก็บเงินให้ครบก่อน</p>
+          </>}
+          onClose={() => setDeletingStudent(false)}
+          onConfirm={async () => {
+            await api(`/api/students/${student.id}`, { method: "DELETE" });
+            toast(`ลบ ${student.nickname} แล้ว`);
+            navigate("/students");
+          }} />
+      )}
       {adjusting && <AdjustDialog pkg={adjusting} onClose={() => setAdjusting(null)} onSaved={() => { setAdjusting(null); void load(); }} />}
       {ledgerOf && <LedgerDialog pkg={ledgerOf} onClose={() => setLedgerOf(null)} />}
       {payOf && <PaymentsDialog pkg={payOf} onClose={() => setPayOf(null)} onChanged={() => void load()} />}
@@ -575,5 +606,64 @@ function Mini({ label, children }: { label: string; children: React.ReactNode })
       <div className="text-xs text-muted-foreground">{label}</div>
       <div className="font-semibold">{children}</div>
     </div>
+  );
+}
+
+/** End a course early: paid vs what was used (check-ins x price per unit) -> refund, or still owed. */
+function EndCourseDialog({ pkg, onClose, onDone }: { pkg: Enrollment; onClose: () => void; onDone: () => void }) {
+  const { toast } = useFeedback();
+  const [p, setP] = useState<EndCourse | null>(null);
+  const [note, setNote] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api<EndCourse>(`/api/enrollments/${pkg.id}/end`).then(setP).catch((e: Error) => setErr(e.message)); }, [pkg.id]);
+  async function end() {
+    setBusy(true);
+    setErr("");
+    try {
+      const r = await api<EndCourse>(`/api/enrollments/${pkg.id}/end`, { method: "POST", json: { note: note || null } });
+      toast(r.refund > 0 ? `จบคอร์สแล้ว · คืนเงิน ${baht(r.refund)} ฿` : r.owed > 0 ? `จบคอร์สแล้ว · ยังค้าง ${baht(r.owed)} ฿` : "จบคอร์สแล้ว");
+      onDone();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const unit = UNIT_LABEL[pkg.quota_unit];
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>End course · {pkg.course_name}</DialogTitle>
+          <DialogDescription>คิดเงินจากที่เรียนไปจริงตามเช็คชื่อ ส่วนที่เหลือของคอร์สจะถูกตัดออก และคอร์สนี้จะเลือกตอนเช็คชื่อไม่ได้อีก</DialogDescription>
+        </DialogHeader>
+        {p && (
+          <div className="space-y-3 text-sm">
+            <table className="w-full">
+              <tbody className="[&_td]:py-1">
+                <tr><td>จ่ายมาแล้ว</td><td className="text-right font-mono">{baht(p.paid)} ฿</td></tr>
+                <tr><td>เรียนไป {fmtQuota(p.used_units, p.unit)} × {baht(p.unit_price)} ฿/{unit}</td><td className="text-right font-mono">{baht(p.used_value)} ฿</td></tr>
+                <tr><td>ตัดส่วนที่เหลือออก</td><td className="text-right">{fmtQuota(p.remaining, p.unit)}</td></tr>
+                <tr className="border-t border-border text-base font-bold">
+                  {p.refund > 0
+                    ? <><td className="pt-2 text-emerald-700">ต้องคืนเงิน</td><td className="pt-2 text-right font-mono text-emerald-700">{baht(p.refund)} ฿</td></>
+                    : p.owed > 0
+                      ? <><td className="pt-2 text-red-600">ยังค้างจ่าย (ยังอยู่ในหน้า Payments)</td><td className="pt-2 text-right font-mono text-red-600">{baht(p.owed)} ฿</td></>
+                      : <><td className="pt-2">พอดี ไม่ต้องคืน ไม่ค้าง</td><td className="pt-2 text-right font-mono">0 ฿</td></>}
+                </tr>
+              </tbody>
+            </table>
+            {p.refund > 0 && <p className="text-muted-foreground">ระบบบันทึกเป็น "คืนเงิน" ให้ (รายงานเงินเข้าจะหักให้) ถ้าผู้ปกครองจะเอาเงินนี้ไปต่อคอร์สใหม่ ให้เพิ่มคอร์สใหม่แล้วบันทึกการจ่ายตามจริง</p>}
+            <Field label="Note"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="เช่น ย้ายไปเรียนคอร์สอื่น" /></Field>
+          </div>
+        )}
+        {err && <p className="text-sm text-destructive">{err}</p>}
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" onClick={onClose}>Cancel</Button>
+          <Button onClick={() => void end()} disabled={!p || busy}><CircleStop className="h-4 w-4" />End course</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -3,7 +3,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ..config import settings
-from ..errors import NotFound
+from ..errors import Invalid, NotFound
 from ..models import Student
 from ..repositories.cards import CardRepository
 from ..repositories.students import StudentRepository
@@ -38,8 +38,21 @@ class StudentService:
         s = Student(**data.model_dump(exclude={"packages"}), student_code=self.next_code(), created_at=now, updated_at=now)
         return self.students.save(s)
 
+    def archive(self, student_id: int, owed: float, now: datetime) -> Student:
+        """Delete a student: hidden from lists, search and check-in. Every record stays (revenue, teacher pay).
+        Not while money is still owed - collect it (or end the course) first."""
+        s = self.get(student_id)
+        if s.is_archived:
+            raise NotFound("ไม่พบนักเรียน")
+        if owed > 0:
+            raise Invalid(f"ลบไม่ได้: {s.nickname} ยังค้างจ่าย {owed:,.2f} บาท กรุณาเก็บเงินให้ครบ (หรือจบคอร์สแล้วคิดยอด) ก่อนลบ")
+        s.is_archived, s.status, s.updated_at = True, "inactive", now
+        return self.students.save(s)
+
     def update(self, student_id: int, data: StudentUpdate, now: datetime) -> Student:
         s = self.get(student_id)
+        if s.is_archived:
+            raise Invalid("นักเรียนคนนี้ถูกลบแล้ว")
         for k, v in data.model_dump(exclude_unset=True).items():
             if isinstance(v, str):
                 v = v.strip() or None

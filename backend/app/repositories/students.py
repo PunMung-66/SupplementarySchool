@@ -29,7 +29,7 @@ class StudentRepository(BaseRepository[Student]):
             ))
         if status:
             stmt = stmt.where(Student.status == status)
-        return stmt
+        return stmt.where(col(Student.is_archived) == False)  # noqa: E712 - deleted students are hidden
 
     def search(self, q: str | None, status: str | None, limit: int = 500) -> list[Student]:
         stmt = select(Student)
@@ -43,6 +43,7 @@ class StudentRepository(BaseRepository[Student]):
             ))
         if status:
             stmt = stmt.where(Student.status == status)
+        stmt = stmt.where(col(Student.is_archived) == False)  # noqa: E712
         return list(self.session.exec(stmt.order_by(Student.student_code).limit(limit)).all())
 
     def by_code(self, code: str) -> Student | None:

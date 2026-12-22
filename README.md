@@ -210,6 +210,21 @@ Run `alembic upgrade head` (migration 0009, keeps all old data).
   kept; there is no edit history. Unticking "Paid" deletes that per-visit payment.
 - **First name is optional** (the nickname is enough). Edit in the Students list opens the student page.
 
+## Phase 9: end course, delete students and courses / จบคอร์ส ลบนักเรียน ลบคอร์ส
+
+Run `alembic upgrade head` (migration 0010, keeps all old data).
+
+- **End course** (student page, replaces "Change"): paid vs what was used (check-ins × price per session / hour).
+  Paid more → the difference is recorded as a refund; used more → the rest stays owed in Payments. What is left is
+  taken off and the course can no longer be picked at check-in. Carrying the money into a new course is done by hand
+  (add the new course and record the payment).
+- **Delete student**: type the nickname to confirm. Refused while anything is owed. The student disappears from lists,
+  search and check-in; every check-in and payment stays, so revenue and teacher pay do not change.
+- **Delete course**: type the course name to confirm. Refused while a student still takes it (end their course first).
+  History is kept; it just can't be picked any more.
+- **Dashboard**: all check-ins of the month under the calendar (search, a day filter, 20 a page, edit / delete in place);
+  clicking a calendar day opens that day in a window. "Courses left per student" is paginated. A reload button.
+
 ## Deploy on the home server with Tailscale
 
 ```bash

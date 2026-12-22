@@ -6,7 +6,7 @@ from ..models import AttendanceStatus
 from ..repositories.attendance import AttendanceRepository
 from ..repositories.students import StudentRepository
 from ..timeutil import local_date
-from ..schemas import CourseBoardRow, DayDetailOut, DaySummary, MonthSummaryOut, StudentMonthOut
+from ..schemas import CourseBoardRow, DayDetailOut, DaySummary, MonthRecordsOut, MonthSummaryOut, StudentMonthOut
 from .attendance import AttendanceService, count_by_status
 from .quota import QuotaService
 from .students import StudentService
@@ -100,6 +100,18 @@ class DashboardService:
         out = [r for r in self.attendance_svc.records_out(recs, now)
                if matches(q, r.student_nickname, r.student_code, r.course_name, r.teacher_name, r.note)]
         return DayDetailOut(date=day, **count_by_status(recs, local_date(now)), records=out)
+
+    def month_records(self, year: int, month: int, now: datetime, q: str | None = None, course_id: int | None = None,
+                      student_id: int | None = None, day: date | None = None, page: int = 1,
+                      page_size: int = 20) -> MonthRecordsOut:
+        """Every check-in of a month (newest first), filtered, one page at a time."""
+        start, end = (day, day + timedelta(days=1)) if day else month_range(year, month)
+        recs = self._filter_course(self.attendance.in_range(start, end, student_id), course_id)
+        out = [r for r in self.attendance_svc.records_out(recs, now)
+               if matches(q, r.student_nickname, r.student_code, r.student_name, r.course_name, r.teacher_name, r.note)]
+        out.sort(key=lambda r: (r.attend_date, r.check_in_at or r.created_at), reverse=True)
+        page, page_size = max(page, 1), min(max(page_size, 1), 100)
+        return MonthRecordsOut(items=out[(page - 1) * page_size: page * page_size], total=len(out), page=page, page_size=page_size)
 
     def student_month(self, student_id: int, year: int, month: int, now: datetime) -> StudentMonthOut:
         student = self.students.get(student_id)

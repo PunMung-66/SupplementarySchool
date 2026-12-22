@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { api, UNIT_LABEL, type Course } from "@/lib/api";
 import { SearchBox } from "@/components/SearchBox";
-import { useFeedback, useRemove } from "@/components/feedback";
+import { useFeedback } from "@/components/feedback";
+import { TypeToConfirmDialog } from "@/components/TypeToConfirm";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { checkRequired, Field, Input, RequiredNote, Select } from "@/components/ui/input";
@@ -14,7 +15,8 @@ export default function CoursesPage() {
   const [courses, setCourses] = useState<Course[]>([]);
   const [editing, setEditing] = useState<Course | "new" | null>(null);
   const [q, setQ] = useState("");
-  const remove = useRemove();
+  const [deleting, setDeleting] = useState<Course | null>(null);
+  const { toast } = useFeedback();
   const onSearch = useCallback((v: string) => setQ(v), []);
   const load = useCallback(async () => setCourses(await api<Course[]>(`/api/courses${q ? `?q=${encodeURIComponent(q)}` : ""}`)), [q]);
   useEffect(() => { void load(); }, [load]);
@@ -45,7 +47,7 @@ export default function CoursesPage() {
                   <Td className="whitespace-nowrap text-right">
                     <Button size="sm" variant="ghost" onClick={() => setEditing(c)}><Pencil className="h-4 w-4" />Edit</Button>
                     <Button size="sm" variant="ghost" className="text-destructive" aria-label={`Delete ${c.name}`}
-                      onClick={async () => { if (await remove(`/api/courses/${c.id}`, "course", c.name)) void load(); }}>
+                      onClick={() => setDeleting(c)}>
                       <Trash2 className="h-4 w-4" />
                     </Button>
                   </Td>
@@ -57,6 +59,20 @@ export default function CoursesPage() {
         </CardContent>
       </Card>
       {editing && <CourseDialog course={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void load(); }} />}
+      {deleting && (
+        <TypeToConfirmDialog title={`Delete ${deleting.name}?`} name={deleting.name}
+          body={<>
+            <p>คอร์สนี้จะไม่มีให้เลือกอีก แต่ประวัติเช็คชื่อ การจ่ายเงิน และรายงานยังเก็บไว้</p>
+            <p>ถ้ายังมีนักเรียนเรียนคอร์สนี้อยู่จะลบไม่ได้ ต้องกด End course ที่หน้านักเรียนให้ครบก่อน</p>
+          </>}
+          onClose={() => setDeleting(null)}
+          onConfirm={async () => {
+            const r = await api<{ message: string }>(`/api/courses/${deleting.id}`, { method: "DELETE" });
+            toast(r.message);
+            setDeleting(null);
+            await load();
+          }} />
+      )}
     </div>
   );
 }

@@ -42,7 +42,7 @@ export interface AttendanceEdit {
 }
 
 export type QuotaUnit = "session" | "hour";
-export type PackageStatus = "active" | "low" | "used_up" | "expired";
+export type PackageStatus = "active" | "low" | "used_up" | "expired" | "ended";
 export interface Course {
   id: number; name: string; subject: string | null; level: string | null; price: number;
   quota_unit: QuotaUnit; quota_amount: number; valid_days: number | null; absent_deducts: boolean; is_active: boolean;
@@ -56,7 +56,11 @@ export interface Enrollment {
   student_code: string | null; student_nickname: string | null;
   unit_price: number; paid_total: number; refunded: number; outstanding: number; pay_status: PayStatus;
   paid_units: number; uncovered_units: number; uncovered_value: number;
-  teacher_id: number | null; teacher_name: string | null; is_archived: boolean;
+  teacher_id: number | null; teacher_name: string | null; is_archived: boolean; ended_at: string | null;
+}
+export interface EndCourse {
+  enrollment_id: number; course_name: string; price: number; paid: number; used_units: number; unit: QuotaUnit;
+  unit_price: number; used_value: number; remaining: number; refund: number; owed: number; ended: boolean;
 }
 export type PayStatus = "paid" | "partial" | "unpaid";
 export const PAY_STATUS: Record<PayStatus, { label: string; variant: "success" | "warning" | "danger" }> = {
@@ -103,6 +107,7 @@ export const PACKAGE_STATUS: Record<PackageStatus, { label: string; variant: "su
   low: { label: "ใกล้หมด", variant: "warning" },
   used_up: { label: "หมดแล้ว", variant: "danger" },
   expired: { label: "หมดอายุ", variant: "muted" },
+  ended: { label: "จบคอร์สแล้ว", variant: "muted" },
 };
 export const LEDGER_REASON: Record<LedgerRow["reason"], string> = { purchase: "ซื้อแพ็กเกจ", attend: "เรียน", adjust: "ปรับยอด", refund: "คืนเงิน" };
 

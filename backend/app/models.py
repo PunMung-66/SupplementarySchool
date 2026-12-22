@@ -57,6 +57,7 @@ class Student(SQLModel, table=True):
     parent_phone: str | None = Field(default=None, max_length=32)
     photo_path: str | None = Field(default=None, max_length=255)
     status: str = Field(default=StudentStatus.active.value, max_length=16)
+    is_archived: bool = Field(default=False)  # deleted: hidden everywhere, records kept for reports
     note: str | None = Field(default=None)
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
@@ -167,6 +168,7 @@ class Enrollment(SQLModel, table=True):
     expires_at: datetime | None = Field(default=None)  # first instant it is no longer valid
     teacher_id: int | None = Field(default=None, foreign_key="teachers.id")  # this student's teacher (else the course's)
     is_archived: bool = Field(default=False)  # removed from the student but kept for history
+    ended_at: datetime | None = Field(default=None)  # "End course": closed early, unused part refunded
     note: str | None = Field(default=None)
     created_by: int = Field(foreign_key="staff_users.id")
     created_at: datetime = Field(default_factory=utcnow)

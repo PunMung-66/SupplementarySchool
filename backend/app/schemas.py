@@ -175,6 +175,15 @@ class AttendanceOut(BaseModel):
     fee_state: Literal["paid", "partial", "unpaid"] | None = None
 
 
+class MonthRecordsOut(BaseModel):
+    """Dashboard: one page of a month's check-ins, and the money side of those check-ins."""
+    items: list["AttendanceOut"]
+    total: int
+    page: int
+    page_size: int
+    money: list["CheckinRow"] = []
+
+
 class StudentPageOut(BaseModel):
     items: list["StudentOut"]
     total: int
@@ -353,6 +362,7 @@ class EnrollmentOut(BaseModel):
     teacher_id: int | None = None
     teacher_name: str | None = None  # this package's teacher, else the course's
     is_archived: bool = False
+    ended_at: UTCDateTime | None = None
     # computed
     class_label: str | None = None
     course_name: str = ""
@@ -360,7 +370,7 @@ class EnrollmentOut(BaseModel):
     quota_unit: str = "session"
     remaining: float = 0
     used: float = 0
-    status: Literal["active", "low", "used_up", "expired"] = "active"
+    status: Literal["active", "low", "used_up", "expired", "ended"] = "active"
     student_code: str | None = None
     student_nickname: str | None = None
     # payment (computed from payments / refunds / usage)
@@ -723,6 +733,29 @@ class VisitPaidIn(BaseModel):
 class VisitPaymentsOut(BaseModel):
     charge: VisitChargeOut
     payments: list["PaymentOut"]
+
+
+class EndCourseOut(BaseModel):
+    """What ending a student's course now means for money (preview, and the result once ended)."""
+    enrollment_id: int
+    course_name: str
+    price: float
+    paid: float  # received, minus refunds already given
+    used_units: float
+    unit: str
+    unit_price: float
+    used_value: float  # what was used, at the course's price per session / hour
+    remaining: float  # units that will be taken off
+    refund: float  # paid - used, when positive: give back to the customer
+    owed: float  # used - paid, when positive: still to collect (stays in Payments)
+    ended: bool = False
+
+
+class EnrollmentPageOut(BaseModel):
+    items: list["EnrollmentOut"]
+    total: int
+    page: int
+    page_size: int
 
 
 class PaymentBoardRow(BaseModel):

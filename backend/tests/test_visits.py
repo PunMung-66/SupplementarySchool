@@ -116,9 +116,77 @@ def test_remaining_per_student_and_day_revenue(client, clock, make_student, make
     clock.set(2026, 12, 21, 12, 0)
     client.post("/api/attendance", json={"student_id": a["id"], "attend_date": "2026-12-21", "enrollment_id": ea["id"],
                                          "check_in_at": "2026-12-21T16:00", "check_out_at": "2026-12-21T17:00"})
-    rows = client.get("/api/enrollments/remaining").json()
+    rows = client.get("/api/enrollments/remaining").json()["items"]
     assert [(r["student_nickname"], r["remaining"]) for r in rows] == [("เอ", 1), ("บี", 2)]  # lowest first
-    assert [r["student_nickname"] for r in client.get("/api/enrollments/remaining", params={"q": "บี"}).json()] == ["บี"]
+    assert [r["student_nickname"] for r in client.get("/api/enrollments/remaining", params={"q": "บี"}).json()["items"]] == ["บี"]
     day = client.get("/api/dashboard/day-revenue", params={"day": "2026-12-21"}).json()
     assert [(r["nickname"], r["amount"]) for r in day] == [("เอ", 500)]
     assert eb["id"]
+
+
+def test_end_course_refunds_the_unused_part(client, clock, make_student, make_course, sell):
+    c = make_course(name="คณิต", unit="session", amount=10, price=5000)  # 500 a session
+    s = make_student()
+    clock.set(2026, 12, 1, 3, 0)
+    e = sell(s["id"], c["id"])  # paid in full
+    clock.set(2026, 12, 21, 12, 0)
+    for d in ("2026-12-19", "2026-12-20"):
+        client.post("/api/attendance", json={"student_id": s["id"], "attend_date": d, "enrollment_id": e["id"],
+                                             "check_in_at": f"{d}T16:00", "check_out_at": f"{d}T17:00"})
+    pre = client.get(f"/api/enrollments/{e['id']}/end").json()
+    assert (pre["paid"], pre["used_value"], pre["refund"], pre["owed"], pre["remaining"]) == (5000, 1000, 4000, 0, 8)
+    done = client.post(f"/api/enrollments/{e['id']}/end", json={}).json()
+    assert done["ended"] and done["refund"] == 4000
+    pkg = client.get(f"/api/enrollments/{e['id']}").json()
+    assert (pkg["status"], pkg["remaining"], pkg["outstanding"], pkg["pay_status"]) == ("ended", 0, 0, "paid")
+    assert client.post(f"/api/enrollments/{e['id']}/end", json={}).status_code == 422  # only once
+    rev = client.get("/api/reports/revenue", params={"start": "2026-12-01", "end": "2026-12-31"}).json()
+    assert rev["refunds"] == -4000 and rev["earned"] == 1000
+    # no longer offered at check-in
+    rec = client.post("/api/scan", json={"student_id": s["id"]}).json()["attendance"]
+    assert rec["enrollment_id"] is None
+    assert client.get("/api/enrollments/remaining").json()["items"] == []
+
+
+def test_end_course_keeps_what_is_owed(client, clock, make_student, make_course, sell):
+    c = make_course(name="คณิต", unit="session", amount=10, price=5000)
+    s = make_student()
+    clock.set(2026, 12, 1, 3, 0)
+    e = sell(s["id"], c["id"], paid_now=500)  # paid for 1 session
+    clock.set(2026, 12, 21, 12, 0)
+    for d in ("2026-12-18", "2026-12-19", "2026-12-20"):
+        client.post("/api/attendance", json={"student_id": s["id"], "attend_date": d, "enrollment_id": e["id"],
+                                             "check_in_at": f"{d}T16:00", "check_out_at": f"{d}T17:00"})
+    done = client.post(f"/api/enrollments/{e['id']}/end", json={}).json()
+    assert (done["refund"], done["owed"]) == (0, 1000)
+    row = client.get("/api/payments/students").json()[0]
+    assert row["outstanding"] == 1000  # the debt stays in Payments
+    r0 = client.post(f"/api/enrollments/{e["id"]}/payments", json={"amount": 1500})
+    assert r0.status_code == 422
+    # can't delete the student while money is owed
+    r = client.delete(f"/api/students/{s['id']}")
+    assert r.status_code == 422 and "1,000.00" in r.json()["detail"]
+    assert client.post(f"/api/enrollments/{e['id']}/payments", json={"amount": 1000}).status_code == 201
+    assert client.get("/api/payments/students").json() == []
+    # paid up: the student can be deleted; hidden everywhere, records kept for reports
+    assert client.delete(f"/api/students/{s['id']}").status_code == 200
+    assert client.get("/api/students").json() == [] and client.get("/api/students/page").json()["total"] == 0
+    assert client.post("/api/scan", json={"student_id": s["id"]}).status_code in (403, 404, 422)
+    rep = client.get("/api/reports/checkins", params={"start": "2026-12-01", "end": "2026-12-31"}).json()
+    assert len(rep["rows"]) == 3 and rep["total"] == 1500
+
+
+def test_month_records_page_and_filters(client, clock, make_student):
+    a, b = make_student(nickname="เอ"), make_student(nickname="บี")
+    clock.set(2026, 12, 21, 12, 0)
+    for i in range(1, 13):
+        for s in (a, b):
+            d = f"2026-12-{i:02d}"
+            client.post("/api/attendance", json={"student_id": s["id"], "attend_date": d, "no_package": True,
+                                                 "check_in_at": f"{d}T16:00", "check_out_at": f"{d}T17:00"})
+    p1 = client.get("/api/dashboard/records", params={"year": 2026, "month": 12}).json()
+    assert (p1["total"], len(p1["items"]), p1["items"][0]["attend_date"]) == (24, 20, "2026-12-12")
+    assert {m["attendance_id"] for m in p1["money"]} == {r["id"] for r in p1["items"]}
+    assert len(client.get("/api/dashboard/records", params={"year": 2026, "month": 12, "page": 2}).json()["items"]) == 4
+    only = client.get("/api/dashboard/records", params={"year": 2026, "month": 12, "q": "บี", "day": "2026-12-05"}).json()
+    assert [(r["student_nickname"], r["attend_date"]) for r in only["items"]] == [("บี", "2026-12-05")]

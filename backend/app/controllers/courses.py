@@ -1,7 +1,10 @@
 from fastapi import APIRouter
 
 from ..deps import CourseServiceDep, NowDep, QuotaServiceDep, StaffDep
-from ..schemas import CourseIn, CourseOut, CourseUpdate, RemoveOut, EnrollmentCreate, EnrollmentOut, EnrollmentUpdate, LedgerOut, QuotaAdjustIn
+from ..errors import Invalid
+from ..schemas import (CourseIn, CourseOut, CourseUpdate, EndCourseOut, EnrollmentCreate, EnrollmentOut, EnrollmentPageOut,
+                       EnrollmentUpdate, LedgerOut, QuotaAdjustIn, RemoveOut)
+from pydantic import BaseModel
 
 from ..services.search import search
 
@@ -24,8 +27,12 @@ def update_course(course_id: int, data: CourseUpdate, _: StaffDep, svc: CourseSe
 
 
 @router.delete("/courses/{course_id}", response_model=RemoveOut)
-def remove_course(course_id: int, _: StaffDep, svc: CourseServiceDep):
-    """Delete for real when no package / timetable uses it, otherwise archive (hidden, history kept)."""
+def remove_course(course_id: int, _: StaffDep, svc: CourseServiceDep, quota: QuotaServiceDep, now: NowDep):
+    """Delete for real when no package / timetable uses it, otherwise archive (hidden, history kept).
+    Refused while a student is still taking it (end their course first)."""
+    svc.get(course_id)
+    if who := quota.takers(course_id, now):
+        raise Invalid(f"ลบไม่ได้: ยังมีนักเรียนเรียนคอร์สนี้อยู่ ({', '.join(who)}) กด End course ให้ครบก่อน")
     return svc.remove(course_id)
 
 
@@ -45,10 +52,28 @@ def package_alerts(_: StaffDep, svc: QuotaServiceDep, now: NowDep):
     return svc.alerts(now)
 
 
-@router.get("/enrollments/remaining", response_model=list[EnrollmentOut])
-def remaining(_: StaffDep, svc: QuotaServiceDep, now: NowDep, q: str | None = None):
-    """Dashboard: what each active student has left, per course (lowest first)."""
-    return svc.remaining(now, q)
+@router.get("/enrollments/remaining", response_model=EnrollmentPageOut)
+def remaining(_: StaffDep, svc: QuotaServiceDep, now: NowDep, q: str | None = None, page: int = 1, page_size: int = 20):
+    """Dashboard: what each active student has left, per course (lowest first), one page."""
+    rows = svc.remaining(now, q)
+    page, page_size = max(page, 1), min(max(page_size, 1), 100)
+    return EnrollmentPageOut(items=rows[(page - 1) * page_size: page * page_size], total=len(rows), page=page, page_size=page_size)
+
+
+class EndCourseIn(BaseModel):
+    note: str | None = None
+
+
+@router.get("/enrollments/{enrollment_id}/end", response_model=EndCourseOut)
+def end_preview(enrollment_id: int, _: StaffDep, svc: QuotaServiceDep, now: NowDep):
+    """What ending this course now means: paid vs used, the refund or what is still owed."""
+    return svc.end_preview(enrollment_id, now)
+
+
+@router.post("/enrollments/{enrollment_id}/end", response_model=EndCourseOut)
+def end_course(enrollment_id: int, data: EndCourseIn, user: StaffDep, svc: QuotaServiceDep, now: NowDep):
+    """End a course early: take off what is left, refund the unused part (or keep what is owed)."""
+    return svc.end(enrollment_id, user.id, now, data.note)
 
 
 @router.get("/enrollments/{enrollment_id}", response_model=EnrollmentOut)

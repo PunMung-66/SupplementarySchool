@@ -34,7 +34,11 @@ class PaymentService:
     def record(self, enrollment_id: int, data: PaymentIn, user_id: int, now: datetime) -> PaymentOut:
         enr = self.quota.get(enrollment_id)
         paid = self.payments.paid_totals({enr.id}).get(enr.id, ZERO)
-        if paid + data.amount > Decimal(enr.price):
+        if enr.ended_at is not None:  # ended: only what was used and not paid can still be collected
+            owed = Decimal(str(self.quota.end_preview(enr.id, now).owed))
+            if data.amount > owed:
+                raise Invalid(f"คอร์สนี้จบแล้ว รับได้อีกไม่เกิน {owed:,.2f} บาท (ส่วนที่เรียนไปแต่ยังไม่จ่าย)")
+        elif paid + data.amount > Decimal(enr.price):
             raise Invalid(f"ยอดเกินราคาคอร์ส (ค้างอยู่ {Decimal(enr.price) - paid:,.2f} บาท)")
         p = self.payments.save(Payment(
             enrollment_id=enr.id, amount=data.amount.quantize(Decimal("0.01")),
