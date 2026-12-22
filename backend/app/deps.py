@@ -30,6 +30,7 @@ from .services.photo_storage import PhotoStorage
 from .services.quota import QuotaService
 from .services.payments import PaymentService
 from .services.reports import ReportService
+from .services.course_type import CourseTypeService
 from .services.settings import SettingsService
 from .services.schedule import ResourceService, ScheduleService
 from .services.students import StudentService
@@ -143,6 +144,13 @@ def get_report_service(s: SessionDep, teachers: TeacherRepoDep, payments: Paymen
 
 
 ReportServiceDep = Annotated[ReportService, Depends(get_report_service)]
+
+
+def get_course_type_service(quota: QuotaServiceDep, reports: ReportServiceDep) -> CourseTypeService:
+    return CourseTypeService(quota, reports)
+
+
+CourseTypeServiceDep = Annotated[CourseTypeService, Depends(get_course_type_service)]
 
 
 def get_payment_service(payments: PaymentRepoDep, quota: QuotaServiceDep) -> PaymentService:

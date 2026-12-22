@@ -119,7 +119,7 @@ def test_edit_status_to_leave_refunds_and_back(client, make_student, make_course
     e = sell(s["id"], make_course()["id"])
     a = manual(client, student_id=s["id"], attend_date="2026-12-20", status="present", check_in_at="2026-12-20T16:00:00").json()
     assert pkg(client, e["id"])["remaining"] == 9
-    edit(client, a["id"], status="leave")
+    edit(client, a["id"], status="leave", check_out_at="2026-12-20T18:00:00")
     assert pkg(client, e["id"])["remaining"] == 10
     edit(client, a["id"], status="present", check_in_at="2026-12-20T16:00:00")
     assert pkg(client, e["id"])["remaining"] == 9
@@ -151,7 +151,8 @@ def test_leave_no_deduction_absent_depends_on_course(client, make_student, make_
     s1, s2 = make_student(nickname="a"), make_student(nickname="b")
     strict = sell(s1["id"], make_course(name="ขาดหัก", absent_deducts=True)["id"])
     lenient = sell(s2["id"], make_course(name="ขาดไม่หัก")["id"])
-    manual(client, student_id=s1["id"], attend_date="2026-12-19", status="leave")
+    manual(client, student_id=s1["id"], attend_date="2026-12-19", status="leave",
+           check_in_at="2026-12-19T16:00:00", check_out_at="2026-12-19T17:00:00")
     manual(client, student_id=s1["id"], attend_date="2026-12-20", status="absent")
     manual(client, student_id=s2["id"], attend_date="2026-12-20", status="absent")
     assert pkg(client, strict["id"])["remaining"] == 9
@@ -161,7 +162,8 @@ def test_leave_no_deduction_absent_depends_on_course(client, make_student, make_
 def test_makeup_class(client, make_student, make_course, sell):
     s = make_student()
     e = sell(s["id"], make_course()["id"])
-    leave = manual(client, student_id=s["id"], attend_date="2026-12-15", status="leave").json()
+    leave = manual(client, student_id=s["id"], attend_date="2026-12-15", status="leave",
+                   check_in_at="2026-12-15T16:00:00", check_out_at="2026-12-15T17:00:00").json()
     assert leave["enrollment_id"] == e["id"] and pkg(client, e["id"])["remaining"] == 10
     cands = client.get(f"/api/students/{s['id']}/makeup-candidates").json()
     assert [c["id"] for c in cands] == [leave["id"]]

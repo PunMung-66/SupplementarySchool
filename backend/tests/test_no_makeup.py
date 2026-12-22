@@ -6,6 +6,8 @@ def remaining(client, eid):
 
 
 def leave(client, s, e, day, status="leave", **kw):
+    if status == "leave" and "check_in_at" not in kw:  # every leave says which hours it missed
+        kw |= {"check_in_at": f"{day}T16:00", "check_out_at": f"{day}T18:00"}
     r = client.post("/api/attendance", json={"student_id": s["id"], "attend_date": day, "status": status,
                                              "enrollment_id": e["id"], **kw})
     assert r.status_code == 201, r.text
@@ -95,13 +97,72 @@ def test_leave_never_runs_over_into_a_per_visit_charge(client, clock, make_stude
     assert client.get("/api/payments/students").json() == []
 
 
-def test_course_type_is_fixed_once_created(client, clock, make_student, make_course, sell):
-    c = make_course(name="ครั้ง", unit="session", amount=10, price=5000)
+def earned(client, month="2026-12"):
+    y, m = month.split("-")
+    last = {"12": 31, "11": 30}[m]
+    return client.get("/api/reports/revenue", params={"start": f"{month}-01", "end": f"{month}-{last}"}).json()["earned"]
+
+
+def test_switching_a_course_rebooks_its_students_leaves(client, clock, make_student, make_course, sell):
+    c = make_course(name="ครั้ง", unit="session", amount=10, price=5000)  # make-up allowed, 500 a class
+    a, b = make_student(nickname="เอ"), make_student(nickname="บี")
+    clock.set(2026, 11, 1, 3, 0)
+    ea, eb = sell(a["id"], c["id"]), sell(b["id"], c["id"])
+    clock.set(2026, 12, 21, 5, 0)
+    leave(client, a, ea, "2026-11-20")
+    leave(client, a, ea, "2026-12-19")
+    leave(client, a, ea, "2026-12-20", status="absent")
+    leave(client, b, eb, "2026-12-19")
+    assert client.post(f"/api/enrollments/{eb['id']}/end", json={}).status_code == 200  # ended: left alone
+    before = (earned(client, "2026-11"), earned(client))
+
+    p = client.get(f"/api/courses/{c['id']}/type-preview", params={"no_makeup": True}).json()
+    assert (p["students"], p["records"]) == (1, 3)
+    assert [(m["month"], m["diff"]) for m in p["months"]] == [("2026-11", 500), ("2026-12", 1000)]
+    assert [(m["before"], m["after"]) for m in p["months"]] == [(before[0], before[0] + 500), (before[1], before[1] + 1000)]
+    assert p["total_diff"] == 1500 and p["missing_times"] == []
+    (row,) = p["by_student"]
+    assert (row["nickname"], row["units_before"], row["units_after"], row["diff"]) == ("เอ", 0, 3, 1500)
+    assert remaining(client, ea["id"]) == 10  # a preview changes nothing
+
     r = client.patch(f"/api/courses/{c['id']}", json={"no_makeup": True})
-    assert r.status_code == 422 and "ลบคอร์ส" in r.json()["detail"]
-    assert client.patch(f"/api/courses/{c['id']}", json={"no_makeup": False, "price": 4000}).status_code == 200
-    nm = make_course(name="ไม่ชดเชย", unit="session", amount=10, price=5000, no_makeup=True)
-    assert client.patch(f"/api/courses/{nm['id']}", json={"no_makeup": False}).status_code == 422
+    assert r.status_code == 200 and r.json()["no_makeup"]
+    assert remaining(client, ea["id"]) == 7
+    assert (earned(client, "2026-11"), earned(client)) == (p["months"][0]["after"], p["months"][1]["after"])
+    assert client.get(f"/api/enrollments/{ea['id']}").json()["no_makeup"]
+    assert not client.get(f"/api/enrollments/{eb['id']}").json()["no_makeup"]
+    assert client.get(f"/api/students/{a['id']}/makeup-candidates").json() == []
+    (h,) = client.get(f"/api/courses/{c['id']}/type-changes").json()
+    assert (h["no_makeup"], h["students"], h["records"], h["earned_change"]) == (True, 1, 3, 1500) and h["changed_by_name"]
+    sold_later = sell(make_student(nickname="ซี")["id"], c["id"])
+    assert sold_later["no_makeup"]
+
+    # and back: the leaves are free again and can be made up
+    p2 = client.get(f"/api/courses/{c['id']}/type-preview", params={"no_makeup": False}).json()
+    assert p2["total_diff"] == -1500
+    assert client.patch(f"/api/courses/{c['id']}", json={"no_makeup": False}).status_code == 200
+    assert remaining(client, ea["id"]) == 10
+    assert (earned(client, "2026-11"), earned(client)) == before
+    assert len(client.get(f"/api/students/{a['id']}/makeup-candidates").json()) == 2
+    assert len(client.get(f"/api/courses/{c['id']}/type-changes").json()) == 2
+
+
+def test_switching_an_hour_course_lists_leaves_without_times(client, clock, make_student, make_course, sell):
+    c = make_course(name="ชม.", unit="hour", amount=10, price=5000)
+    s = make_student(nickname="ดี")
+    e = sell(s["id"], c["id"])
+    clock.set(2026, 12, 21, 5, 0)
+    leave(client, s, e, "2026-12-18", check_in_at="2026-12-18T16:00", check_out_at="2026-12-18T17:30")
+    gone = leave(client, s, e, "2026-12-19", status="absent")  # no time: can't tell how many hours
+    assert remaining(client, e["id"]) == 10
+    p = client.get(f"/api/courses/{c['id']}/type-preview", params={"no_makeup": True}).json()
+    assert [(m["attendance_id"], m["nickname"]) for m in p["missing_times"]] == [(gone["id"], "ดี")]
+    assert p["by_student"][0]["units_after"] == 1.5 and p["total_diff"] == 750
+    client.patch(f"/api/courses/{c['id']}", json={"no_makeup": True})
+    assert remaining(client, e["id"]) == 8.5
+    # filling in the time later takes those hours too
+    r = client.patch(f"/api/attendance/{gone['id']}", json={"check_in_at": "2026-12-19T16:00", "check_out_at": "2026-12-19T18:00"})
+    assert r.status_code == 200 and remaining(client, e["id"]) == 6.5
 
 
 def test_scanning_in_after_a_leave_drops_the_leave_time(client, clock, make_student, make_course, sell):

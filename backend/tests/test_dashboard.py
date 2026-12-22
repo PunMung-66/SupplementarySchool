@@ -8,7 +8,8 @@ def test_month_and_day_counts(client, make_student):
     a, b, c = (make_student(nickname=n)["id"] for n in ("a", "b", "c"))
     _present(client, a, "2026-12-01")
     _present(client, b, "2026-12-01")
-    client.post("/api/attendance", json={"student_id": c, "attend_date": "2026-12-01", "status": "leave"})
+    client.post("/api/attendance", json={"student_id": c, "attend_date": "2026-12-01", "status": "leave",
+                                         "check_in_at": "2026-12-01T16:00:00", "check_out_at": "2026-12-01T17:00:00"})
     _present(client, a, "2026-12-05")
     _present(client, a, "2026-11-30")  # previous month, excluded
 

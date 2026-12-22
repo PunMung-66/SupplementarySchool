@@ -46,6 +46,16 @@ class EnrollmentRepository(BaseRepository[Enrollment]):
         out.update({eid: Decimal(str(total)) for eid, total in rows})
         return out
 
+    def for_course(self, course_id: int) -> list[Enrollment]:
+        return list(self.session.exec(select(Enrollment).where(Enrollment.course_id == course_id).order_by(Enrollment.id)).all())
+
+    def missed_classes(self, enrollment_id: int) -> list[Attendance]:
+        """Leaves and absences booked on a student course, oldest first."""
+        return list(self.session.exec(
+            select(Attendance).where(Attendance.enrollment_id == enrollment_id, Attendance.status != "present")
+            .order_by(Attendance.attend_date, Attendance.id)
+        ).all())
+
     def attendance_totals(self, attendance_id: int) -> dict[int, Decimal]:
         """Net delta already booked for one attendance row, per enrollment."""
         rows = self.session.exec(

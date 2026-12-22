@@ -110,10 +110,10 @@ export function EditAttendanceDialog({ record, onClose, onSaved }: { record: Att
               {editNoMakeup ? "คอร์สไม่ชดเชย: ลา/ขาดหักโควตาเหมือนมาเรียน (ชั่วโมงตามช่วงเวลาที่ลา)" : "ลา/ขาด: ไม่หักโควตา (ชดเชยได้)"}
             </p>
           )}
-          <Field label={form.status === "present" ? "Check-in time" : "Leave from (เวลาเริ่มที่ลา)"}>
+          <Field label={form.status === "present" ? "Check-in time" : "Leave from (เวลาเริ่มที่ลา)"} required={form.status === "leave"}>
             <DateTimeInput value={form.check_in} fallback={defaultTime("16:00")} onChange={(v) => setForm({ ...form, check_in: v })} />
           </Field>
-          <Field label={form.status === "present" ? "Check-out time" : "Leave to (เวลาจบที่ลา)"}>
+          <Field label={form.status === "present" ? "Check-out time" : "Leave to (เวลาจบที่ลา)"} required={form.status === "leave"}>
             <DateTimeInput value={form.check_out} fallback={defaultTime("18:00")} onChange={(v) => setForm({ ...form, check_out: v })} />
           </Field>
           <Field label="Course" hint={form.ppv ? "จ่ายรายครั้ง: ไม่ตัดชั่วโมง" : form.enrollment === "" ? "ยังไม่ระบุคอร์ส — ยังไม่ตัดชั่วโมง" : undefined}>
@@ -194,14 +194,15 @@ export function ManualCheckinDialog({ defaultDate, onClose, onSaved }: { default
 
   const chosen = pkg !== "auto" && pkg !== "none" ? usable.find((p) => String(p.id) === pkg) : pkg === "auto" && usable.length === 1 ? usable[0] : undefined;
   const noMakeup = !!chosen?.no_makeup;
-  const needLeaveTime = status !== "present" && noMakeup && chosen?.quota_unit === "hour";
+  // every leave says which hours were missed; an absence too in an hour-based no-make-up course
+  const needLeaveTime = status === "leave" || (status === "absent" && noMakeup && chosen?.quota_unit === "hour");
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!studentId) { setError("กรุณาเลือกนักเรียน"); return; }
     if (!day) { setError("กรุณากรอกวันที่"); return; }
     if (status === "present" && !cin) { setError("กรุณากรอกเวลาเข้า"); return; }
-    if (needLeaveTime && (!cin || !cout)) { setError("คอร์สไม่ชดเชยแบบนับชั่วโมง: กรุณาใส่ช่วงเวลาที่ลา (เริ่ม-จบ)"); return; }
+    if (needLeaveTime && (!cin || !cout)) { setError("กรุณาใส่ช่วงเวลาที่ลา (เวลาเริ่ม และเวลาจบ)"); return; }
     setBusy(true);
     setError("");
     try {
@@ -270,7 +271,7 @@ export function ManualCheckinDialog({ defaultDate, onClose, onSaved }: { default
                 <p className={`col-span-2 text-xs ${noMakeup ? "text-amber-700" : "text-muted-foreground"}`}>
                   {noMakeup
                     ? `คอร์สไม่ชดเชย: ลา/ขาดหักโควตาเหมือนมาเรียน${chosen?.quota_unit === "hour" ? " ตามจำนวนชั่วโมงของช่วงเวลาที่ลา" : " 1 ครั้ง"} และเรียนชดเชยไม่ได้`
-                    : "ช่วงเวลาที่ลา ใส่หรือไม่ใส่ก็ได้ (คอร์สชดเชยได้ ลาไม่หักโควตา)"}
+                    : status === "leave" ? "ใส่ช่วงเวลาที่ลาทุกครั้ง (คอร์สชดเชยได้: ลาไม่หักโควตา เรียนชดเชยได้)" : "ขาด: ช่วงเวลาใส่หรือไม่ใส่ก็ได้ (คอร์สชดเชยได้ ไม่หักโควตา)"}
                 </p>
               </>
             )}

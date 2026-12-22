@@ -315,9 +315,62 @@ class CourseUpdate(BaseModel):
     quota_amount: Decimal | None = Field(default=None, gt=0, le=10000)
     valid_days: int | None = Field(default=None, gt=0, le=3650)
     absent_deducts: bool | None = None
-    no_makeup: bool | None = None  # can't be changed: only accepted when it equals the current value
+    no_makeup: bool | None = None  # changing it re-books the leaves / absences of every student still taking the course
     is_active: bool | None = None
     teacher_id: int | None = None
+
+
+class TypeChangeMonth(BaseModel):
+    month: str  # YYYY-MM
+    before: Money
+    after: Money
+    diff: Money
+
+
+class TypeChangeStudent(BaseModel):
+    enrollment_id: int
+    student_id: int
+    student_code: str
+    nickname: str
+    quota_unit: str
+    records: int
+    units_before: float  # sessions / hours the leaves and absences took
+    units_after: float
+    revenue_before: Money
+    revenue_after: Money
+    diff: Money
+
+
+class MissingLeaveTime(BaseModel):
+    attendance_id: int
+    student_id: int
+    nickname: str
+    attend_date: date
+    status: str
+
+
+class CourseTypePreviewOut(BaseModel):
+    course_id: int
+    no_makeup: bool
+    students: int
+    records: int
+    months: list[TypeChangeMonth]
+    by_student: list[TypeChangeStudent]
+    total_before: Money
+    total_after: Money
+    total_diff: Money
+    missing_times: list[MissingLeaveTime]
+
+
+class CourseTypeChangeOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    no_makeup: bool
+    students: int
+    records: int
+    earned_change: Money
+    changed_by_name: str | None = None
+    changed_at: datetime
 
 
 class CourseOut(BaseModel):

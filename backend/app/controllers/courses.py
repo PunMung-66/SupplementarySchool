@@ -1,8 +1,8 @@
 from fastapi import APIRouter
 
-from ..deps import CourseServiceDep, NowDep, QuotaServiceDep, StaffDep
+from ..deps import CourseServiceDep, CourseTypeServiceDep, NowDep, QuotaServiceDep, StaffDep
 from ..errors import Invalid
-from ..schemas import (CourseIn, CourseOut, CourseUpdate, EndCourseOut, EnrollmentCreate, EnrollmentOut, EnrollmentPageOut,
+from ..schemas import (CourseIn, CourseOut, CourseTypeChangeOut, CourseTypePreviewOut, CourseUpdate, EndCourseOut, EnrollmentCreate, EnrollmentOut, EnrollmentPageOut,
                        EnrollmentUpdate, LedgerOut, QuotaAdjustIn, RemoveOut)
 from pydantic import BaseModel
 
@@ -22,8 +22,24 @@ def create_course(data: CourseIn, _: StaffDep, svc: CourseServiceDep, now: NowDe
 
 
 @router.patch("/courses/{course_id}", response_model=CourseOut)
-def update_course(course_id: int, data: CourseUpdate, _: StaffDep, svc: CourseServiceDep, now: NowDep):
+def update_course(course_id: int, data: CourseUpdate, user: StaffDep, svc: CourseServiceDep, types: CourseTypeServiceDep, now: NowDep):
+    """Edit a course. Changing no_makeup re-books the leaves / absences of every student still taking it
+    (see GET /courses/{id}/type-preview first)."""
+    c = svc.get(course_id)
+    if data.no_makeup is not None and data.no_makeup != c.no_makeup:
+        types.apply(c, data.no_makeup, user.id, now)
     return svc.describe([svc.update(course_id, data, now)])[0]
+
+
+@router.get("/courses/{course_id}/type-preview", response_model=CourseTypePreviewOut)
+def course_type_preview(course_id: int, no_makeup: bool, user: StaffDep, types: CourseTypeServiceDep, now: NowDep):
+    """What switching make-up allowed / no make-up would change: earned revenue per month and per student."""
+    return types.preview(course_id, no_makeup, user.id, now)
+
+
+@router.get("/courses/{course_id}/type-changes", response_model=list[CourseTypeChangeOut])
+def course_type_changes(course_id: int, _: StaffDep, types: CourseTypeServiceDep):
+    return types.history(course_id)
 
 
 @router.delete("/courses/{course_id}", response_model=RemoveOut)
