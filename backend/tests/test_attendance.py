@@ -119,7 +119,10 @@ def test_manual_checkin_in_the_past(client, make_student):
 def test_manual_leave_and_absent(client, make_student):
     s1, s2 = make_student(), make_student(nickname="b")
     r = client.post("/api/attendance", json={"student_id": s1["id"], "attend_date": "2026-12-20", "status": "leave", "note": "ป่วย"})
-    assert r.status_code == 201 and r.json()["check_in_at"] is None
+    assert r.status_code == 422 and "ช่วงเวลาที่ลา" in r.json()["detail"]  # every leave says which hours
+    r = client.post("/api/attendance", json={"student_id": s1["id"], "attend_date": "2026-12-20", "status": "leave", "note": "ป่วย",
+                                             "check_in_at": "2026-12-20T16:00:00", "check_out_at": "2026-12-20T18:00:00"})
+    assert r.status_code == 201 and r.json()["deduct_hours"] == 2 and r.json()["billable_hours"] is None
     r = client.post("/api/attendance", json={"student_id": s2["id"], "attend_date": "2026-12-20", "status": "absent"})
     assert r.status_code == 201
 
@@ -152,7 +155,8 @@ def test_manual_future_rejected(client, make_student):
 
 def test_scan_after_leave_converts_to_present(client, clock, carded_student):
     s, token = carded_student()
-    client.post("/api/attendance", json={"student_id": s["id"], "attend_date": "2026-12-21", "status": "leave"})
+    client.post("/api/attendance", json={"student_id": s["id"], "attend_date": "2026-12-21", "status": "leave",
+                                         "check_in_at": "2026-12-21T16:00:00", "check_out_at": "2026-12-21T18:00:00"})
     r = scan(client, token).json()
     assert r["action"] == "check_in" and r["attendance"]["status"] == "present"
     edits = client.get(f"/api/attendance/{r['attendance']['id']}/edits").json()

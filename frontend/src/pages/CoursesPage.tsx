@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useFormDraft } from "@/lib/draft";
 import { DraftNote } from "@/components/DraftNote";
+import { CourseTypeConfirmDialog, CourseTypeHistory } from "@/components/CourseTypeChange";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { api, UNIT_LABEL, type Course } from "@/lib/api";
 import { SearchBox } from "@/components/SearchBox";
@@ -90,6 +91,7 @@ function CourseDialog({ course, onClose, onSaved }: { course: Course | null; onC
   const draft = useFormDraft(course ? `course:edit:${course.id}` : "course:new", f, setF);
   const [errs, setErrs] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
+  const [askType, setAskType] = useState<Record<string, unknown> | null>(null);  // body waiting for the type-change confirmation
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => { setF({ ...f, [k]: e.target.value }); setErrs({ ...errs, [k]: "" }); };
 
   async function submit(e: FormEvent) {
@@ -102,15 +104,16 @@ function CourseDialog({ course, onClose, onSaved }: { course: Course | null; onC
       ...f, subject: f.subject || null, level: f.level || null, price: Number(f.price), quota_amount: Number(f.quota_amount),
       valid_days: f.valid_days ? Number(f.valid_days) : null, absent_deducts: f.quota_unit === "session" && !f.no_makeup && f.absent_deducts,
     };
-    try {
-      if (course) await api(`/api/courses/${course.id}`, { method: "PATCH", json: body });
-      else await api("/api/courses", { method: "POST", json: body });
-      draft.clear();
-      toast(course ? "Saved" : "เพิ่มคอร์สแล้ว");
-      onSaved();
-    } catch (err) {
-      setError((err as Error).message);
-    }
+    if (course && f.no_makeup !== course.no_makeup) { setAskType(body); return; }  // show what it changes first
+    try { await save(body); } catch (err) { setError((err as Error).message); }
+  }
+
+  async function save(body: Record<string, unknown>) {
+    if (course) await api(`/api/courses/${course.id}`, { method: "PATCH", json: body });
+    else await api("/api/courses", { method: "POST", json: body });
+    draft.clear();
+    toast(course ? "Saved" : "เพิ่มคอร์สแล้ว");
+    onSaved();
   }
 
   const unitWord = f.quota_unit === "session" ? "ครั้ง" : "ชั่วโมง";
@@ -143,15 +146,17 @@ function CourseDialog({ course, onClose, onSaved }: { course: Course | null; onC
           </Field>
           <Field label="Valid for (days)"><Input type="number" min="1" value={f.valid_days} onChange={set("valid_days")} placeholder="ว่าง = ไม่หมดอายุ" /></Field>
           <div className="sm:col-span-2 rounded-md border border-border p-2">
-            <label className={`flex items-center gap-2 text-sm ${course ? "opacity-70" : ""}`}>
-              <input type="checkbox" checked={f.no_makeup} disabled={!!course} onChange={(e) => setF({ ...f, no_makeup: e.target.checked })} />
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={f.no_makeup} onChange={(e) => setF({ ...f, no_makeup: e.target.checked })} />
               <span className="font-semibold">No make-up (ไม่ชดเชย)</span>
             </label>
             <p className="mt-1 text-xs text-muted-foreground">
-              {course
-                ? "แก้ไม่ได้หลังสร้างคอร์ส ถ้าต้องการเปลี่ยน ให้ลบคอร์สแล้วสร้างใหม่"
-                : "ติ๊ก = นักเรียนลาหรือแจ้งยกเลิก (หรือขาด) ก็หักโควตาเหมือนมาเรียน และเรียนชดเชยไม่ได้ · ไม่ติ๊ก = ชดเชยได้ ลาไม่หักโควตา · ตั้งแล้วแก้ไม่ได้"}
+              ติ๊ก = นักเรียนลาหรือแจ้งยกเลิก (หรือขาด) ก็หักโควตาตามช่วงเวลาที่ลาเหมือนมาเรียน และเรียนชดเชยไม่ได้ · ไม่ติ๊ก = ชดเชยได้ ลาไม่หักโควตา
+              {course && f.no_makeup !== course.no_makeup && (
+                <span className="mt-1 block font-semibold text-amber-700">เปลี่ยนแล้วนักเรียนที่ยังเรียนคอร์สนี้ทุกคนเปลี่ยนตามทันที วันลาเก่าจะคิดใหม่ — กด Save เพื่อดูว่ารายได้เปลี่ยนอะไรบ้างก่อนยืนยัน</span>
+              )}
             </p>
+            {course && <CourseTypeHistory courseId={course.id} />}
           </div>
           {f.quota_unit === "session" && !f.no_makeup && (
             <label className="flex items-center gap-2 text-sm sm:col-span-2">
@@ -169,6 +174,10 @@ function CourseDialog({ course, onClose, onSaved }: { course: Course | null; onC
             <Button type="submit">Save</Button>
           </div>
         </form>
+        {askType && course && (
+          <CourseTypeConfirmDialog course={course} noMakeup={f.no_makeup} onCancel={() => setAskType(null)}
+            onConfirm={async () => { await save(askType); setAskType(null); }} />
+        )}
       </DialogContent>
     </Dialog>
   );

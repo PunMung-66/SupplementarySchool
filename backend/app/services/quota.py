@@ -290,6 +290,28 @@ class QuotaService:
                 names.append(o.student_nickname or "")
         return sorted(set(names))
 
+    # ---------- switching a course between make-up allowed / no make-up ----------
+    def switch_no_makeup(self, course: Course, no_makeup: bool, user_id: int, now: datetime) -> list[tuple[Enrollment, Attendance, Decimal, Decimal]]:
+        """Every student course of `course` that is still going (not ended, not removed) follows the new type,
+        and its leaves / absences are booked again. Does not commit: the caller saves, or rolls back for a preview.
+        Returns (student course, record, units before, units after) for each leave / absence."""
+        note = "เปลี่ยนคอร์สเป็นแบบไม่ชดเชย" if no_makeup else "เปลี่ยนคอร์สเป็นแบบชดเชยได้"
+        out = []
+        for enr in self.enrollments.for_course(course.id):
+            if enr.ended_at is not None or enr.is_archived or enr.no_makeup == no_makeup:
+                continue
+            enr.no_makeup = no_makeup
+            self.enrollments.add(enr)
+            for rec in self.enrollments.missed_classes(enr.id):
+                before = -self.enrollments.attendance_totals(rec.id).get(enr.id, ZERO)
+                self.sync_attendance(rec, user_id, now, note=note)
+                self.enrollments.flush()
+                after = -self.enrollments.attendance_totals(rec.id).get(enr.id, ZERO)
+                out.append((enr, rec, before, after))
+            if not any(e is enr for e, *_ in out):
+                out.append((enr, None, ZERO, ZERO))  # type: ignore[arg-type]  # followed, nothing to re-book
+        return out
+
     # ---------- ending a course early ----------
     def end_preview(self, enrollment_id: int, now: datetime) -> EndCourseOut:
         """Paid vs used (check-ins x price per session / hour): the refund, or what is still owed."""

@@ -75,6 +75,8 @@ def count_by_status(records: list[Attendance], today: date) -> dict[str, int]:
 def _validate_times(status: str, check_in: datetime | None, check_out: datetime | None) -> None:
     if status == AttendanceStatus.present.value and check_in is None:
         raise Invalid("สถานะ 'มาเรียน' ต้องมีเวลาเข้า")
+    if status == AttendanceStatus.leave.value and (check_in is None or check_out is None):
+        raise Invalid("การลาต้องใส่ช่วงเวลาที่ลา (เวลาเริ่ม และเวลาจบ)")
     if status != AttendanceStatus.present.value and (check_in is None) != (check_out is None):
         raise Invalid("ช่วงเวลาที่ลา ต้องมีทั้งเวลาเริ่มและเวลาจบ")
     if check_out is not None and check_in is None:
@@ -427,11 +429,6 @@ class AttendanceService:
             self._validate_makeup(rec.student_id, new["makeup_for_id"], rec.id)
 
         present = new["status"] == AttendanceStatus.present.value
-        if "status" in provided and not present and rec.status == AttendanceStatus.present.value:
-            # present -> leave / absent: the class times are not the leave's time, unless staff give one
-            for f in ("check_in_at", "check_out_at"):
-                if f not in provided:
-                    new[f] = None
         times_changed = new["check_in_at"] != rec.check_in_at or new["check_out_at"] != rec.check_out_at
         if present:
             new["deduct_hours"] = None  # only a leave / absence uses deduct_hours

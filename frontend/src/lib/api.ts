@@ -219,3 +219,17 @@ export const FIELD_LABEL: Record<string, string> = {
   status: "สถานะ", check_in_at: "เวลาเข้า", check_out_at: "เวลาออก", billable_hours: "ชั่วโมงที่คิด", note: "หมายเหตุ",
   enrollment_id: "คอร์ส", fee: "ค่าเรียน (รายครั้ง)", pay_per_visit: "จ่ายรายครั้ง", makeup_for_id: "ชดเชยของวันลา", teacher_id: "ครูผู้สอน",
 };
+
+/** what switching a course between make-up allowed / no make-up (ไม่ชดเชย) changes */
+export interface CourseTypePreview {
+  course_id: number; no_makeup: boolean; students: number; records: number;
+  months: { month: string; before: number; after: number; diff: number }[];
+  by_student: { enrollment_id: number; student_id: number; student_code: string; nickname: string; quota_unit: QuotaUnit;
+    records: number; units_before: number; units_after: number; revenue_before: number; revenue_after: number; diff: number }[];
+  total_before: number; total_after: number; total_diff: number;
+  missing_times: { attendance_id: number; student_id: number; nickname: string; attend_date: string; status: AttStatus }[];
+}
+export interface CourseTypeChange {
+  id: number; no_makeup: boolean; students: number; records: number; earned_change: number;
+  changed_by_name: string | null; changed_at: string;
+}

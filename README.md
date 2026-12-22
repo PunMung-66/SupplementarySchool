@@ -567,11 +567,13 @@ Run `alembic upgrade head` (migration 0010, keeps all old data).
 
 Migration 0011 (runs by itself in Docker). Every existing course stays "make-up allowed" (the default).
 
-- **Course form → "No make-up (ไม่ชดเชย)"**, a checkbox chosen when the course is created. It can't be changed
-  afterwards: delete the course (End course for its students first) and create a new one. Courses already sold
-  keep the type they were sold with.
+- **Course form → "No make-up (ไม่ชดเชย)"**, a checkbox (unticked = make-up allowed). It can be changed later:
+  Save first shows which earned-revenue figures change (per month and per student) and leaves with no time
+  (Add time); Confirm switches every student still taking the course (not the ones ended with End course),
+  re-books their leaves / absences, and logs who changed it and when.
 - **In a no-make-up course a leave (ลา, also "cancel" by the student) or an absence (ขาด) costs quota as if the
-  student came**: 1 session, or for an hour course the hours of the leave's time (Leave from → Leave to, required).
+  student came**: 1 session, or for an hour course the hours of the leave's time (Leave from → Leave to).
+  **Every leave needs its time range** (all courses), so the hours are known if the course type changes.
   Such a leave can't be made up later.
 - That use counts as earned revenue and is not refunded by End course. A leave never runs over into a per-visit
   charge. Teacher pay is unchanged: no pay when no student was present.

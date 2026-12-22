@@ -148,12 +148,27 @@ class Course(SQLModel, table=True):
     quota_amount: Decimal = Field(sa_column=Column(Numeric(8, 2), nullable=False))
     valid_days: int | None = Field(default=None)
     absent_deducts: bool = Field(default=False)
-    no_makeup: bool = Field(default=False)  # ไม่ชดเชย: a leave or absence costs quota as if the student came; fixed at creation
+    no_makeup: bool = Field(default=False)  # ไม่ชดเชย: a leave or absence costs quota as if the student came
     is_active: bool = Field(default=True)
     teacher_id: int | None = Field(default=None, foreign_key="teachers.id")  # usual teacher, pre-filled at check-in
     is_archived: bool = Field(default=False)  # "deleted" but kept because history points at it
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
+
+
+class CourseTypeChange(SQLModel, table=True):
+    """Who switched a course between make-up allowed and no make-up (ไม่ชดเชย), when, and what it changed."""
+
+    __tablename__ = "course_type_changes"
+
+    id: int | None = Field(default=None, primary_key=True)
+    course_id: int = Field(foreign_key="courses.id", index=True)
+    no_makeup: bool  # the new type
+    students: int = 0  # student courses that followed
+    records: int = 0  # leaves / absences booked again
+    earned_change: Decimal = Field(default=Decimal(0), sa_column=Column(Numeric(12, 2), nullable=False))
+    changed_by: int = Field(foreign_key="staff_users.id")
+    changed_at: datetime = Field(default_factory=utcnow)
 
 
 class Enrollment(SQLModel, table=True):
