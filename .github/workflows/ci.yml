@@ -55,6 +55,9 @@ jobs:
   docker:
     name: Docker image
     needs: [backend, frontend]
+    # build the image only for pushes (master / main and v* tags), never for pull requests:
+    # a pull request runs the tests only. Pushing to ghcr.io still happens only for v* tags.
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: read
