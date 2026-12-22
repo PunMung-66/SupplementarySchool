@@ -17,6 +17,7 @@ export function CameraCaptureDialog({ onClose, onCapture }: { onClose: () => voi
   const [shot, setShot] = useState<{ file: File; url: string } | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [mirrorSet, setMirrorSet] = useState<boolean | null>(null);  // null = by camera (front mirrored, back not)
 
   const stop = useCallback(() => {
     stream.current?.getTracks().forEach((t) => t.stop());
@@ -53,15 +54,16 @@ export function CameraCaptureDialog({ onClose, onCapture }: { onClose: () => voi
 
   function pick(id: string) {
     localStorage.setItem(SAVED, id);
+    setMirrorSet(null);
     void start(id);
   }
   const current = cameras.find((c) => c.id === camId);
-  const mirror = !current || !isBackCamera(current.label);
+  const mirror = mirrorSet ?? (!current || !isBackCamera(current.label));
 
   async function take() {
     if (!video.current) return;
     try {
-      const file = await captureFrame(video.current);
+      const file = await captureFrame(video.current, mirror);  // the photo is what the preview showed
       setShot({ file, url: URL.createObjectURL(file) });
     } catch (e) { setError((e as Error).message); }
   }
@@ -78,7 +80,7 @@ export function CameraCaptureDialog({ onClose, onCapture }: { onClose: () => voi
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>Take photo</DialogTitle>
-          <DialogDescription>จัดหน้าให้อยู่ในกรอบ แล้วกด Take photo · รูปจะถูกตัดเป็นขนาดเดียวกับช่องรูปบนบัตร</DialogDescription>
+          <DialogDescription>จัดหน้าให้อยู่ในกรอบ แล้วกด Take photo · ได้รูปตามที่เห็นในจอ (กล้องหน้าเป็นแบบกระจก) ตัดเป็นขนาดเดียวกับช่องรูปบนบัตร</DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
           {cameras.length > 1 && (
@@ -96,6 +98,9 @@ export function CameraCaptureDialog({ onClose, onCapture }: { onClose: () => voi
             <video ref={video} playsInline muted className={cn("h-full w-full object-cover", mirror && "-scale-x-100", shot && "invisible")} />
             {shot && <img src={shot.url} alt="Captured photo" className="absolute inset-0 h-full w-full object-cover" />}
           </div>
+          <label className="flex items-center justify-center gap-1.5 text-sm text-muted-foreground" title="รูปที่ได้จะกลับซ้ายขวาตามที่เห็นในจอ">
+            <input type="checkbox" checked={mirror} disabled={!!shot} onChange={(e) => setMirrorSet(e.target.checked)} />Mirror
+          </label>
           {error && <p className="text-sm text-destructive">{error}</p>}
           <div className="flex justify-end gap-2">
             {shot ? (

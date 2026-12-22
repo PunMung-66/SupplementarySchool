@@ -28,9 +28,9 @@ export function streamCameraId(stream: MediaStream | null | undefined): string |
 
 /**
  * Crop the middle of a video frame to the card photo shape (4:5, like the photo box on the student card)
- * and return it as a JPEG file.
+ * and return it as a JPEG file. `mirror`: flip left-right, so the photo looks like the mirrored preview.
  */
-export async function captureFrame(video: HTMLVideoElement, width = 640, height = 800): Promise<File> {
+export async function captureFrame(video: HTMLVideoElement, mirror = false, width = 640, height = 800): Promise<File> {
   const vw = video.videoWidth, vh = video.videoHeight;
   if (!vw || !vh) throw new Error("กล้องยังไม่พร้อม ลองใหม่อีกครั้ง");
   const target = width / height;
@@ -39,7 +39,9 @@ export async function captureFrame(video: HTMLVideoElement, width = 640, height 
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
-  canvas.getContext("2d")!.drawImage(video, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, width, height);
+  const ctx = canvas.getContext("2d")!;
+  if (mirror) { ctx.translate(width, 0); ctx.scale(-1, 1); }
+  ctx.drawImage(video, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, width, height);
   const blob = await new Promise<Blob | null>((ok) => canvas.toBlob(ok, "image/jpeg", 0.9));
   if (!blob) throw new Error("ถ่ายรูปไม่สำเร็จ");
   return new File([blob], `photo-${Date.now()}.jpg`, { type: "image/jpeg" });
