@@ -22,6 +22,7 @@ export interface Attendance {
   teacher_name: string | null;
   /** hours beyond what was left on the course: charged per visit (fee), the course stays at 0 */
   overflow_hours: number | null;
+  deduct_hours?: number | null; no_makeup?: boolean;
   /** per-visit charge (fee > 0): paid so far and state */
   fee_paid: number | null;
   fee_state: PayStatus | null;
@@ -45,7 +46,7 @@ export type QuotaUnit = "session" | "hour";
 export type PackageStatus = "active" | "low" | "used_up" | "expired" | "ended";
 export interface Course {
   id: number; name: string; subject: string | null; level: string | null; price: number;
-  quota_unit: QuotaUnit; quota_amount: number; valid_days: number | null; absent_deducts: boolean; is_active: boolean;
+  quota_unit: QuotaUnit; quota_amount: number; valid_days: number | null; absent_deducts: boolean; no_makeup: boolean; is_active: boolean;
   teacher_id: number | null; teacher_name: string | null;
 }
 export interface RemoveResult { deleted: boolean; archived: boolean; message: string }
@@ -57,6 +58,7 @@ export interface Enrollment {
   unit_price: number; paid_total: number; refunded: number; outstanding: number; pay_status: PayStatus;
   paid_units: number; uncovered_units: number; uncovered_value: number;
   teacher_id: number | null; teacher_name: string | null; is_archived: boolean; ended_at: string | null;
+  no_makeup: boolean;
 }
 export interface EndCourse {
   enrollment_id: number; course_name: string; price: number; paid: number; used_units: number; unit: QuotaUnit;

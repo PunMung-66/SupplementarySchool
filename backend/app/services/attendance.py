@@ -27,7 +27,7 @@ from ..schemas import AttendanceEditIn, AttendanceEditOut, AttendanceOut, Enroll
 from .quota import QuotaService
 from ..timeutil import iso_utc, local_date, thai_date, to_utc
 
-EDITABLE = ("status", "check_in_at", "check_out_at", "billable_hours", "note", "enrollment_id", "pay_per_visit", "fee",
+EDITABLE = ("status", "check_in_at", "check_out_at", "billable_hours", "deduct_hours", "note", "enrollment_id", "pay_per_visit", "fee",
             "makeup_for_id", "teacher_id")
 
 
@@ -75,6 +75,8 @@ def count_by_status(records: list[Attendance], today: date) -> dict[str, int]:
 def _validate_times(status: str, check_in: datetime | None, check_out: datetime | None) -> None:
     if status == AttendanceStatus.present.value and check_in is None:
         raise Invalid("สถานะ 'มาเรียน' ต้องมีเวลาเข้า")
+    if status != AttendanceStatus.present.value and (check_in is None) != (check_out is None):
+        raise Invalid("ช่วงเวลาที่ลา ต้องมีทั้งเวลาเริ่มและเวลาจบ")
     if check_out is not None and check_in is None:
         raise Invalid("มีเวลาออกแต่ไม่มีเวลาเข้า")
     if check_in and check_out and check_out < check_in:
@@ -147,6 +149,7 @@ class AttendanceService:
                 packages = self.quota.describe_ids({rec.enrollment_id}, now)
             if pkg := packages.get(rec.enrollment_id):
                 out.course_name, out.quota_unit = pkg.course_name, pkg.quota_unit
+                out.no_makeup = pkg.no_makeup
                 out.quota_remaining, out.quota_status = pkg.remaining, pkg.status
         return out
 
@@ -273,6 +276,7 @@ class AttendanceService:
             self._log(rec, "check_in_at", rec.check_in_at, now, reason, user_id, now)
             rec.status = AttendanceStatus.present.value
             rec.check_in_at = now
+            rec.check_out_at = rec.deduct_hours = None
             if rec.teacher_id is None and teacher_id is not None:
                 self._check_teacher(teacher_id)
                 rec.teacher_id = teacher_id
@@ -306,10 +310,20 @@ class AttendanceService:
             raise Invalid("รายการลาที่จะชดเชยไม่ถูกต้อง")
         if leave.status != AttendanceStatus.leave.value:
             raise Invalid("ชดเชยได้เฉพาะรายการที่ลา")
+        if leave.enrollment_id is not None and self.quota.get(leave.enrollment_id).no_makeup:
+            raise Invalid("คอร์สนี้เป็นแบบไม่ชดเชย: วันที่ลาถูกนับเป็นการเรียนไปแล้ว")
         existing = self.attendance.makeup_of(leave.id)
         if existing is not None and existing.id != self_id:
             raise Conflict("รายการลานี้ถูกชดเชยไปแล้ว")
         return leave
+
+    def _check_leave_hours(self, status: str, enrollment_id: int | None, hours) -> None:
+        """A leave / absence in an hour-based no-make-up course must say which hours it missed."""
+        if status == AttendanceStatus.present.value or enrollment_id is None or hours:
+            return
+        enr = self.quota.get(enrollment_id)
+        if enr.no_makeup and self.quota.courses.get(enr.course_id).quota_unit == "hour":
+            raise Invalid("คอร์สไม่ชดเชยแบบนับชั่วโมง: กรุณาใส่ช่วงเวลาที่ลา (เริ่ม-จบ) เพื่อหักชั่วโมง")
 
     def _check_day_conflict(self, student_id: int, day: date, enrollment_id: int | None, self_id: int | None = None) -> None:
         for r in self.attendance.day_records(student_id, day):
@@ -344,16 +358,19 @@ class AttendanceService:
             ppv_auto = not usable
         self._check_day_conflict(student.id, data.attend_date, enrollment_id)
 
-        check_in = to_utc(data.check_in_at) if present and data.check_in_at else None
-        check_out = to_utc(data.check_out_at) if present and data.check_out_at else None
+        check_in = to_utc(data.check_in_at) if data.check_in_at else None
+        check_out = to_utc(data.check_out_at) if data.check_out_at else None
         _validate_times(data.status, check_in, check_out)
         hours = data.billable_hours
         if hours is None and check_in and check_out:
             hours = round_half_hours(check_out - check_in)
+        deduct = None if present else (data.deduct_hours if data.deduct_hours is not None else hours)
+        self._check_leave_hours(data.status, enrollment_id, deduct)
         rec = Attendance(
             student_id=student.id, attend_date=data.attend_date, status=data.status,
             method=AttendanceMethod.manual.value, check_in_at=check_in, check_out_at=check_out,
             billable_hours=hours if present else None, note=data.note, fee=data.fee,
+            deduct_hours=deduct,
             enrollment_id=enrollment_id, makeup_for_id=leave.id if leave else None,
             pay_per_visit=enrollment_id is None and (data.no_package or ppv_auto),
             created_by=user_id, created_at=now,
@@ -370,7 +387,8 @@ class AttendanceService:
     def makeup_candidates(self, student_id: int) -> list[Attendance]:
         if self.students.get(student_id) is None:
             raise NotFound("ไม่พบนักเรียน")
-        return self.attendance.leaves_without_makeup(student_id)
+        no_makeup = {e.id for e in self.quota.enrollments.for_student(student_id) if e.no_makeup}
+        return [r for r in self.attendance.leaves_without_makeup(student_id) if r.enrollment_id not in no_makeup]
 
     # ---------- edit ----------
     def edit(self, attendance_id: int, data: AttendanceEditIn, user_id: int, now: datetime) -> Attendance:
@@ -408,12 +426,24 @@ class AttendanceService:
         if new["makeup_for_id"] is not None and new["makeup_for_id"] != rec.makeup_for_id:
             self._validate_makeup(rec.student_id, new["makeup_for_id"], rec.id)
 
-        if "status" in provided and new["status"] != AttendanceStatus.present.value:
-            new["check_in_at"] = new["check_out_at"] = new["billable_hours"] = None  # leave/absent carry no time
+        present = new["status"] == AttendanceStatus.present.value
+        if "status" in provided and not present and rec.status == AttendanceStatus.present.value:
+            # present -> leave / absent: the class times are not the leave's time, unless staff give one
+            for f in ("check_in_at", "check_out_at"):
+                if f not in provided:
+                    new[f] = None
         times_changed = new["check_in_at"] != rec.check_in_at or new["check_out_at"] != rec.check_out_at
-        if times_changed and "billable_hours" not in provided and new["check_in_at"] and new["check_out_at"]:
-            new["billable_hours"] = round_half_hours(new["check_out_at"] - new["check_in_at"])
+        if present:
+            new["deduct_hours"] = None  # only a leave / absence uses deduct_hours
+            if times_changed and "billable_hours" not in provided and new["check_in_at"] and new["check_out_at"]:
+                new["billable_hours"] = round_half_hours(new["check_out_at"] - new["check_in_at"])
+        else:
+            new["billable_hours"] = None  # a leave is not a class taken: its time only says what it missed
+            if (times_changed or "status" in provided) and "deduct_hours" not in provided:
+                new["deduct_hours"] = (round_half_hours(new["check_out_at"] - new["check_in_at"])
+                                       if new["check_in_at"] and new["check_out_at"] else None)
         _validate_times(new["status"], new["check_in_at"], new["check_out_at"])
+        self._check_leave_hours(new["status"], new["enrollment_id"], new["deduct_hours"])
         if new["pay_per_visit"] and new["fee"] is None and "fee" not in provided and new["billable_hours"] and self.settings:
             new["fee"] = (self.settings.visit_rate() * Decimal(new["billable_hours"])).quantize(Decimal("0.01"))
 

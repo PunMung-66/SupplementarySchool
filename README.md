@@ -563,6 +563,21 @@ Run `alembic upgrade head` (migration 0010, keeps all old data).
 - **Dashboard**: all check-ins of the month under the calendar (search, a day filter, 20 a page, edit / delete in place);
   clicking a calendar day opens that day in a window. "Courses left per student" is paginated. A reload button.
 
+## Phase 10: courses with no make-up classes / คอร์สไม่ชดเชย
+
+Migration 0011 (runs by itself in Docker). Every existing course stays "make-up allowed" (the default).
+
+- **Course form → "No make-up (ไม่ชดเชย)"**, a checkbox chosen when the course is created. It can't be changed
+  afterwards: delete the course (End course for its students first) and create a new one. Courses already sold
+  keep the type they were sold with.
+- **In a no-make-up course a leave (ลา, also "cancel" by the student) or an absence (ขาด) costs quota as if the
+  student came**: 1 session, or for an hour course the hours of the leave's time (Leave from → Leave to, required).
+  Such a leave can't be made up later.
+- That use counts as earned revenue and is not refunded by End course. A leave never runs over into a per-visit
+  charge. Teacher pay is unchanged: no pay when no student was present.
+- If the school or the teacher cancels, record nothing: no quota is taken.
+- Make-up courses work as before (leave free and can be made up; "absent costs 1 session" still optional).
+
 ## Deploy without Docker (Linux service)
 
 The Docker way above ("Deploy to the server") is recommended. Without Docker:

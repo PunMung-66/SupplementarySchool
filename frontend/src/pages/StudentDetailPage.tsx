@@ -132,7 +132,7 @@ export default function StudentDetailPage() {
               {packages.filter((p) => showArchived || !p.is_archived).map((p) => (
                 <tr key={p.id} className={p.is_archived ? "opacity-50" : ""}>
                   <Td className="min-w-44">
-                    <div className="font-semibold">{p.course_name}{p.is_archived && <Badge variant="muted" className="ml-1">removed</Badge>}</div>
+                    <div className="font-semibold">{p.course_name}{p.no_makeup && <Badge variant="warning" className="ml-1">ไม่ชดเชย</Badge>}{p.is_archived && <Badge variant="muted" className="ml-1">removed</Badge>}</div>
                     <div className="text-xs text-muted-foreground">{p.subject ?? "ทุกวิชา"}{p.note ? ` · ${p.note}` : ""}</div>
                   </Td>
                   <Td className="whitespace-nowrap text-xs">{fmtDateOf(p.purchased_at)}<div className="text-muted-foreground">ถึง {lastValidDay(p.expires_at)}</div></Td>

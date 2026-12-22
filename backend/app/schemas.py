@@ -170,6 +170,8 @@ class AttendanceOut(BaseModel):
     student_nickname: str | None = None
     student_name: str | None = None
     teacher_name: str | None = None
+    deduct_hours: Hours | None = None  # leave / absence in an hour-based no-make-up course: hours taken
+    no_makeup: bool = False  # the course of this record has no make-up classes
     overflow_hours: Hours | None = None  # hours beyond the course's remaining quota, charged per visit (fee)
     fee_paid: float | None = None  # per-visit charge: paid so far
     fee_state: Literal["paid", "partial", "unpaid"] | None = None
@@ -213,6 +215,7 @@ class ManualAttendanceIn(BaseModel):
     no_package: bool = False  # True = pay-per-visit, don't link a package
     fee: Decimal | None = Field(default=None, ge=0)
     makeup_for_id: int | None = None
+    deduct_hours: Decimal | None = Field(default=None, gt=0, le=24)  # leave: default = from its start-end time
     teacher_id: int | None = None  # None = the course's usual teacher (or the one used last time)
 
 
@@ -227,6 +230,7 @@ class AttendanceEditIn(BaseModel):
     pay_per_visit: bool | None = None  # True: pay-per-visit (clears the package); False with no package: unassigned
     fee: Decimal | None = Field(default=None, ge=0)
     makeup_for_id: int | None = None
+    deduct_hours: Decimal | None = Field(default=None, gt=0, le=24)
     teacher_id: int | None = None
 
     @field_validator("reason")
@@ -295,6 +299,7 @@ class CourseIn(BaseModel):
     quota_amount: Decimal = Field(gt=0, le=10000)
     valid_days: int | None = Field(default=None, gt=0, le=3650)
     absent_deducts: bool = False
+    no_makeup: bool = False  # ไม่ชดเชย; fixed once the course is created
     is_active: bool = True
     teacher_id: int | None = None
 
@@ -310,6 +315,7 @@ class CourseUpdate(BaseModel):
     quota_amount: Decimal | None = Field(default=None, gt=0, le=10000)
     valid_days: int | None = Field(default=None, gt=0, le=3650)
     absent_deducts: bool | None = None
+    no_makeup: bool | None = None  # can't be changed: only accepted when it equals the current value
     is_active: bool | None = None
     teacher_id: int | None = None
 
@@ -325,6 +331,7 @@ class CourseOut(BaseModel):
     quota_amount: Money
     valid_days: int | None
     absent_deducts: bool
+    no_makeup: bool = False
     is_active: bool
     teacher_id: int | None = None
     teacher_name: str | None = None
@@ -361,6 +368,7 @@ class EnrollmentOut(BaseModel):
     class_id: int | None = None
     teacher_id: int | None = None
     teacher_name: str | None = None  # this package's teacher, else the course's
+    no_makeup: bool = False
     is_archived: bool = False
     ended_at: UTCDateTime | None = None
     # computed
