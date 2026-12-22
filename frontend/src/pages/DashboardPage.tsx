@@ -166,6 +166,13 @@ export default function DashboardPage() {
             <Button onClick={() => setManual(true)} title="เช็คชื่อแบบกรอกเอง ใช้วันที่ที่เลือกในปฏิทิน"><ClipboardEdit className="h-4 w-4" />Manual check-in</Button>
           </CardHeader>
           <CardContent>
+            {!studentId && (
+              <div className="mb-2 flex flex-wrap gap-x-4 text-xs text-muted-foreground">
+                <span><b className="text-primary">ตัวเลข</b> = มาเรียน (คน)</span>
+                <span className="text-amber-700 dark:text-amber-400">ลา = ลา / นักเรียนแจ้งยกเลิก</span>
+                <span className="text-red-600 dark:text-red-400">ขาด = ไม่มาโดยไม่แจ้ง</span>
+              </div>
+            )}
             <div className="grid grid-cols-7 gap-1 text-center text-xs text-muted-foreground">
               {THAI_WEEKDAYS.map((w) => <div key={w} className="py-1">{w}</div>)}
             </div>
@@ -176,7 +183,7 @@ export default function DashboardPage() {
                 const sr = studentDays.get(d);
                 const highlighted = studentId ? sr?.status === "present" : false;
                 return (
-                  <button key={d} onClick={() => { setSelectedDay(d); setDayOpen(true); }} title="กดเพื่อดู/แก้เช็คชื่อของวันนี้"
+                  <button key={d} onClick={() => { setSelectedDay(d); setDayOpen(true); }} title={!studentId && s && (s.present || s.leave || s.absent) ? `มาเรียน ${s.present} คน · ลา ${s.leave} คน · ขาด ${s.absent} คน — กดเพื่อดู/แก้` : "กดเพื่อดู/แก้เช็คชื่อของวันนี้"}
                     className={cn(
                       "flex min-h-14 flex-col items-start rounded-lg border p-1.5 text-left transition hover:border-primary",
                       d === selectedDay ? "border-primary ring-2 ring-primary/30" : "border-border",
@@ -188,7 +195,17 @@ export default function DashboardPage() {
                     {studentId ? (
                       sr && <span className="mt-auto text-xs">{sr.status === "present" ? hoursLabel(sr.billable_hours) : STATUS_LABEL[sr.status]}</span>
                     ) : (
-                      s && s.present > 0 && <span className="mt-auto text-lg font-bold leading-none text-primary">{s.present}<span className="ml-0.5 text-[10px] font-normal text-muted-foreground">คน</span></span>
+                      s && (s.present > 0 || s.leave > 0 || s.absent > 0) && (
+                        <span className="mt-auto flex w-full flex-col items-start gap-0.5">
+                          {s.present > 0 && <span className="text-lg font-bold leading-none text-primary">{s.present}<span className="ml-0.5 text-[10px] font-normal text-muted-foreground">คน</span></span>}
+                          {(s.leave > 0 || s.absent > 0) && (
+                            <span className="flex flex-wrap gap-x-1.5 text-[10px] leading-tight">
+                              {s.leave > 0 && <span className="text-amber-700 dark:text-amber-400">ลา {s.leave}</span>}
+                              {s.absent > 0 && <span className="text-red-600 dark:text-red-400">ขาด {s.absent}</span>}
+                            </span>
+                          )}
+                        </span>
+                      )
                     )}
                     {!studentId && s && s.forgot_checkout > 0 && <span className="text-[10px] text-amber-600">⚠ {s.forgot_checkout}</span>}
                   </button>
