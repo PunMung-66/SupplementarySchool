@@ -578,6 +578,19 @@ Migration 0011 (runs by itself in Docker). Every existing course stays "make-up 
 - If the school or the teacher cancels, record nothing: no quota is taken.
 - Make-up courses work as before (leave free and can be made up; "absent costs 1 session" still optional).
 
+## Phase 11: camera photos, camera switch, form drafts
+
+- **Student photo by camera**: the student page and the Add student form have **Upload** (a file) and **Camera**
+  buttons. Camera shows a live picture cropped to the card's photo shape; Take photo → Retake / Use photo.
+  With more than one camera there is a camera list and a switch button (the choice is remembered).
+- **Check-in page**: with more than one camera, pick the camera or press **Switch camera** while scanning
+  (remembered on that device). Front cameras are mirrored, back cameras not; the Mirror box still works.
+- **Half-filled forms are kept** in this browser (never sent to the server): add/edit student, add/edit course,
+  add a course to a student, Manual check-in, record / edit a payment. Reopening the form shows
+  "กู้ข้อมูลที่กรอกค้างไว้" with a **ล้างฟอร์ม** button. Cancel keeps the draft; Save clears it; drafts expire
+  after 7 days and are all wiped at Log out. Photos are not kept in drafts.
+- Cameras need https (or localhost) and the browser's permission to use the camera.
+
 ## Deploy without Docker (Linux service)
 
 The Docker way above ("Deploy to the server") is recommended. Without Docker:

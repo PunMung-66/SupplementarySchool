@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useFormDraft } from "@/lib/draft";
+import { DraftNote } from "@/components/DraftNote";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { api, UNIT_LABEL, type Course } from "@/lib/api";
 import { SearchBox } from "@/components/SearchBox";
@@ -85,6 +87,7 @@ function CourseDialog({ course, onClose, onSaved }: { course: Course | null; onC
     quota_amount: course ? String(course.quota_amount) : "", valid_days: course?.valid_days ? String(course.valid_days) : "",
     absent_deducts: course?.absent_deducts ?? false, no_makeup: course?.no_makeup ?? false, is_active: course?.is_active ?? true,
   });
+  const draft = useFormDraft(course ? `course:edit:${course.id}` : "course:new", f, setF);
   const [errs, setErrs] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => { setF({ ...f, [k]: e.target.value }); setErrs({ ...errs, [k]: "" }); };
@@ -102,6 +105,7 @@ function CourseDialog({ course, onClose, onSaved }: { course: Course | null; onC
     try {
       if (course) await api(`/api/courses/${course.id}`, { method: "PATCH", json: body });
       else await api("/api/courses", { method: "POST", json: body });
+      draft.clear();
       toast(course ? "Saved" : "เพิ่มคอร์สแล้ว");
       onSaved();
     } catch (err) {
@@ -118,6 +122,7 @@ function CourseDialog({ course, onClose, onSaved }: { course: Course | null; onC
           <DialogDescription>เว้นวิชาว่าง = ใช้ได้ทุกวิชา · การแก้ราคา/จำนวน ไม่กระทบคอร์สที่นักเรียนซื้อไปแล้ว · ไม่ต้องใส่เวลาเรียน (ดูได้ที่ Schedule) · คอร์สไม่ผูกกับครู เลือกครูตอนเช็คชื่อ</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} noValidate className="grid gap-3 sm:grid-cols-2">
+          <DraftNote draft={draft} className="sm:col-span-2" />
           <RequiredNote />
           <Field label="Course name" required error={errs.name} className="sm:col-span-2">
             <Input value={f.name} onChange={set("name")} aria-invalid={!!errs.name} placeholder="เช่น คณิต ม.1 20 ชั่วโมง" />

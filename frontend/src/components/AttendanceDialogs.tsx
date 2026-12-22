@@ -1,4 +1,6 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useFormDraft } from "@/lib/draft";
+import { DraftNote } from "@/components/DraftNote";
 import { api, fmtQuota, STATUS_LABEL, type AttStatus, type Attendance, type Enrollment, type Student, type Teacher } from "@/lib/api";
 import { fmtThaiDate, toLocalInput } from "@/lib/time";
 import { useTeachers } from "@/lib/useTeachers";
@@ -169,10 +171,16 @@ export function ManualCheckinDialog({ defaultDate, onClose, onSaved }: { default
   const [busy, setBusy] = useState(false);
   const usable = packages.filter((p) => !p.is_archived && (p.status === "active" || p.status === "low"));
 
+  const keepPicksFor = useRef<number | null>(null);  // a restored draft sets the student and its course together: don't reset the course
+  const draft = useFormDraft("manual-checkin", { q, studentId, day, status, cin, cout, note, pkg, fee, teacher, makeupFor }, (d) => {
+    keepPicksFor.current = d.studentId;
+    setQ(d.q); setStudentId(d.studentId); setDay(d.day); setStatus(d.status); setCin(d.cin); setCout(d.cout);
+    setNote(d.note); setPkg(d.pkg); setFee(d.fee); setTeacher(d.teacher); setMakeupFor(d.makeupFor);
+  });
   useEffect(() => {
-    setPkg("auto");
-    setMakeupFor("");
     if (!studentId) { setPackages([]); setLeaves([]); return; }
+    if (keepPicksFor.current === studentId) keepPicksFor.current = null;
+    else { setPkg("auto"); setMakeupFor(""); }
     api<Enrollment[]>(`/api/students/${studentId}/enrollments`).then(setPackages).catch(() => {});
     api<Attendance[]>(`/api/students/${studentId}/makeup-candidates`).then(setLeaves).catch(() => {});
   }, [studentId]);
@@ -210,6 +218,7 @@ export function ManualCheckinDialog({ defaultDate, onClose, onSaved }: { default
           check_out_at: cout && cin ? `${day}T${cout}:00` : null,
         },
       });
+      draft.clear();
       notifyAttendanceChanged();
       toast("บันทึกการเช็คชื่อแล้ว");
       onSaved();
@@ -228,6 +237,7 @@ export function ManualCheckinDialog({ defaultDate, onClose, onSaved }: { default
           <DialogDescription>ใช้เมื่อนักเรียนลืม/ทำบัตรหาย หรือบันทึกย้อนหลัง</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} noValidate className="space-y-3">
+          <DraftNote draft={draft} />
           <RequiredNote />
           <Field label="Student" required>
             <Input placeholder="ค้นหาชื่อ / ชื่อเล่น / รหัส" value={q} onChange={(e) => setQ(e.target.value)} />

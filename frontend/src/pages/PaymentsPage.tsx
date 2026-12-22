@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useFormDraft } from "@/lib/draft";
+import { DraftNote } from "@/components/DraftNote";
 import { Link } from "react-router-dom";
 import { ChevronDown, ChevronRight, Plus } from "lucide-react";
 import {
@@ -163,8 +165,10 @@ function ChargeCard({ title, state, price, paid, outstanding, extra, payments, p
 }) {
   const { toast } = useFeedback();
   const [adding, setAdding] = useState(false);
-  const [f, setF] = useState({ date: todayBkk(), amount: "", method: "cash" as PayMethod | "", note: "" });
+  const blank = () => ({ date: todayBkk(), amount: "", method: "cash" as PayMethod | "", note: "" });
+  const [f, setF] = useState(blank);
   const [err, setErr] = useState("");
+  const draft = useFormDraft(`pay:${postUrl}`, f, (d) => { setF(d); setAdding(true); });
 
   async function save(ev: FormEvent) {
     ev.preventDefault();
@@ -180,8 +184,9 @@ function ChargeCard({ title, state, price, paid, outstanding, extra, payments, p
         paid_at: f.date === todayBkk() ? null : `${f.date}T${now}`,
       } });
       toast(`บันทึกการจ่าย ${baht(amount)} ฿ แล้ว`);
+      draft.clear();
       setAdding(false);
-      setF({ ...f, amount: "", note: "" });
+      setF(blank());
       await onSaved();
     } catch (x) {
       setErr((x as Error).message);
@@ -201,6 +206,7 @@ function ChargeCard({ title, state, price, paid, outstanding, extra, payments, p
       </div>
       {adding && (
         <form onSubmit={save} noValidate className="mt-3 grid items-end gap-2 rounded-md border border-dashed border-border p-2 sm:grid-cols-[9rem_8rem_8rem_1fr_auto]">
+          <DraftNote draft={draft} className="sm:col-span-5" />
           <div className="sm:col-span-5"><RequiredNote /></div>
           <Field label="Date" required><DateInput value={f.date} onChange={(v) => setF({ ...f, date: v })} /></Field>
           <Field label="Amount (฿)" required hint={`ค้าง ${baht(outstanding)}`}>

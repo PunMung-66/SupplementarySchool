@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useFormDraft } from "@/lib/draft";
+import { DraftNote } from "@/components/DraftNote";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, Camera, CircleStop, History, Pencil, Plus, SlidersHorizontal, Trash2, Wallet } from "lucide-react";
+import { ArrowLeft, Camera, CircleStop, History, Pencil, Plus, SlidersHorizontal, Trash2, Upload, Wallet } from "lucide-react";
+import { CameraCaptureDialog } from "@/components/CameraCapture";
 import {
   api, baht, fmtQuota, LEDGER_REASON, PAY_METHOD, PAY_STATUS, STATUS_LABEL, UNIT_LABEL,
   type Coverage, type PayMethod, type Course, type EndCourse, type Enrollment, type LedgerRow, type Student, type StudentMonth,
@@ -42,6 +45,7 @@ export default function StudentDetailPage() {
   const navigate = useNavigate();
   const { toast, confirm } = useFeedback();
   const photoInput = useRef<HTMLInputElement>(null);
+  const [shooting, setShooting] = useState(false);
   async function uploadPhoto(file: File) {
     try {
       const fd = new FormData();
@@ -83,9 +87,11 @@ export default function StudentDetailPage() {
         <CardContent className="flex flex-wrap items-center gap-5 p-5">
           <div className="flex flex-col items-center gap-1">
             <StudentAvatar url={student.photo_url} className="h-40 w-32" />
+            {shooting && <CameraCaptureDialog onClose={() => setShooting(false)} onCapture={uploadPhoto} />}
             <input ref={photoInput} type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void uploadPhoto(f); e.target.value = ""; }} />
             <div className="flex gap-1">
-              <Button size="sm" variant="ghost" onClick={() => photoInput.current?.click()}><Camera className="h-4 w-4" />{student.photo_url ? "Replace" : "Upload"}</Button>
+              <Button size="sm" variant="ghost" onClick={() => photoInput.current?.click()} title="เลือกรูปจากไฟล์"><Upload className="h-4 w-4" />{student.photo_url ? "Replace" : "Upload"}</Button>
+              <Button size="sm" variant="ghost" onClick={() => setShooting(true)} title="ถ่ายรูปด้วยกล้อง"><Camera className="h-4 w-4" />Camera</Button>
               {student.photo_url && <Button size="sm" variant="ghost" className="text-destructive" onClick={() => void removePhoto()} aria-label="Remove photo"><Trash2 className="h-4 w-4" /></Button>}
             </div>
           </div>
@@ -245,6 +251,9 @@ function SellDialog({ studentId, replacing, onClose, onSaved }: { studentId: num
   const [method, setMethod] = useState<PayMethod | "">("cash");
   const [errs, setErrs] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
+  const draft = useFormDraft(`sell:${studentId}:${replacing?.id ?? "new"}`, { courseId, price, quota, note, paidNow, method }, (d) => {
+    setCourseId(d.courseId); setPrice(d.price); setQuota(d.quota); setNote(d.note); setPaidNow(d.paidNow); setMethod(d.method);
+  });
   useEffect(() => { api<Course[]>("/api/courses?active_only=true").then(setCourses).catch(() => {}); }, []);
   const course = courses.find((c) => String(c.id) === courseId);
 
@@ -269,6 +278,7 @@ function SellDialog({ studentId, replacing, onClose, onSaved }: { studentId: num
           course_id: Number(courseId), price: Number(price), paid_now: Number(paidNow || 0), payment_method: method || null,
           quota_total: Number(quota), note: note || null },
       });
+      draft.clear();
       if (replacing) {
         await api(`/api/enrollments/${replacing.id}`, { method: "DELETE" });
         toast(`เปลี่ยนจาก ${replacing.course_name} เป็น ${course?.name ?? ""} แล้ว`);
@@ -293,6 +303,7 @@ function SellDialog({ studentId, replacing, onClose, onSaved }: { studentId: num
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} noValidate className="space-y-3">
+          <DraftNote draft={draft} />
           <RequiredNote />
           <Field label="Course" required error={errs.courseId}>
             <Select value={courseId} aria-invalid={!!errs.courseId} onChange={(e) => choose(e.target.value)}>
@@ -494,10 +505,11 @@ function PaymentsDialog({ pkg, onClose, onChanged }: { pkg: Enrollment; onClose:
   const [method, setMethod] = useState<PayMethod | "">("cash");
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
+  // staff type the amount received (starts empty)
+  const draft = useFormDraft(`pay:enrollment:${pkg.id}`, { amount, method, note }, (d) => { setAmount(d.amount); setMethod(d.method); setNote(d.note); });
   const load = useCallback(async () => {
     const c = await api<Coverage>(`/api/enrollments/${pkg.id}/coverage`);
     setCov(c);
-    setAmount("");  // staff type the amount received; 0 = nothing paid
   }, [pkg.id]);
   useEffect(() => { void load(); }, [load]);
 
@@ -507,7 +519,10 @@ function PaymentsDialog({ pkg, onClose, onChanged }: { pkg: Enrollment; onClose:
     if (!(Number(amount || 0) > 0)) { setError("กรุณากรอกจำนวนเงิน (มากกว่า 0)"); return; }
     try {
       await api(`/api/enrollments/${pkg.id}/payments`, { method: "POST", json: { amount: Number(amount), method: method || null, note: note || null } });
+      draft.clear();
       setNote("");
+      setAmount("");
+      setMethod("cash");
       await load();
       onChanged();
     } catch (err) {
@@ -535,6 +550,7 @@ function PaymentsDialog({ pkg, onClose, onChanged }: { pkg: Enrollment; onClose:
               <Mini label="Prepaid left">{fmtQuota(cov.prepaid_units, pkg.quota_unit)}</Mini>
             </div>
 
+            {e.outstanding > 0 && <DraftNote draft={draft} />}
             {e.outstanding > 0 && (
               <form onSubmit={pay} className="grid items-end gap-2 rounded-lg border p-3 sm:grid-cols-[1fr_1fr_2fr_auto]">
                 <Field label="Amount received (฿)" required><Input type="number" min="0.01" step="0.01" max={e.outstanding} value={amount} onChange={(ev) => setAmount(ev.target.value)} required /></Field>

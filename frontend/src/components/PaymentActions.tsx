@@ -1,4 +1,6 @@
 import { useState, type FormEvent } from "react";
+import { useFormDraft } from "@/lib/draft";
+import { DraftNote } from "@/components/DraftNote";
 import { Pencil, Trash2 } from "lucide-react";
 import { api, baht, PAY_METHOD, type Payment, type PayMethod } from "@/lib/api";
 import { fmtDateOf, toLocalInput } from "@/lib/time";
@@ -40,6 +42,7 @@ function EditPaymentDialog({ p, onClose, onSaved }: { p: Payment; onClose: () =>
   const local = toLocalInput(p.paid_at);  // YYYY-MM-DDTHH:mm, Bangkok
   const [f, setF] = useState({ date: local.slice(0, 10), amount: String(p.amount), method: (p.method ?? "") as PayMethod | "", note: p.note ?? "" });
   const [err, setErr] = useState("");
+  const draft = useFormDraft(`pay:edit:${p.id}`, f, setF);
   async function save(ev: FormEvent) {
     ev.preventDefault();
     setErr("");
@@ -50,6 +53,7 @@ function EditPaymentDialog({ p, onClose, onSaved }: { p: Payment; onClose: () =>
       await api(`/api/payments/${p.id}`, { method: "PUT", json: {
         amount, method: f.method || null, note: f.note || null, paid_at: `${f.date}T${local.slice(11, 16) || "12:00"}`,
       } });
+      draft.clear();
       toast("แก้รายการจ่ายแล้ว");
       await onSaved();
     } catch (x) {
@@ -64,6 +68,7 @@ function EditPaymentDialog({ p, onClose, onSaved }: { p: Payment; onClose: () =>
           <DialogDescription>แก้แล้วจะเก็บเฉพาะค่าที่บันทึกล่าสุด</DialogDescription>
         </DialogHeader>
         <form onSubmit={save} noValidate className="space-y-3">
+          <DraftNote draft={draft} />
           <RequiredNote />
           <Field label="Date" required><DateInput value={f.date} onChange={(v) => setF({ ...f, date: v })} /></Field>
           <Field label="Amount (฿)" required>

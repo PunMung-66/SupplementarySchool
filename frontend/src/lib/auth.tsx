@@ -1,3 +1,4 @@
+import { clearAllDrafts } from "@/lib/draft";
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { api, type User } from "./api";
 
@@ -28,6 +29,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     await api("/api/auth/logout", { method: "POST" }).catch(() => {});
+    clearAllDrafts();  // half-filled forms (names, phone numbers) don't stay in the browser
     setUser(null);
   }, []);
 
