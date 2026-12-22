@@ -1,16 +1,16 @@
 import { useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
-/** The uploaded logo, or — when there is none — the school name as text. */
-export function SchoolBrand({ className, imgClassName, textClassName, showName }: {
-  className?: string; imgClassName?: string; textClassName?: string; showName?: boolean;
+/** Round logo followed by the school name (or only the name when no logo is uploaded). */
+export function SchoolBrand({ className, imgClassName, textClassName, hideName }: {
+  className?: string; imgClassName?: string; textClassName?: string; hideName?: boolean;
 }) {
   const { theme } = useTheme();
   const name = theme.school_name || "ครูหมวย";
   return (
-    <div className={cn("flex items-center gap-2", className)}>
-      {theme.logo_url && <img src={theme.logo_url} alt={name} className={cn("h-9 w-auto max-w-[7rem] object-contain", imgClassName)} />}
-      {(!theme.logo_url || showName) && <span className={cn("font-bold text-primary", textClassName)}>{name}</span>}
+    <div className={cn("flex min-w-0 items-center gap-2", className)}>
+      {theme.logo_url && <img src={theme.logo_url} alt="" className={cn("h-10 w-10 shrink-0 rounded-full object-cover", imgClassName)} />}
+      {(!theme.logo_url || !hideName) && <span className={cn("min-w-0 font-bold leading-tight text-primary", textClassName)}>{name}</span>}
     </div>
   );
 }

@@ -29,7 +29,7 @@ export default function LoginPage() {
     <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-blue-50 to-pink-50 p-4">
       <Card className="w-full max-w-sm">
         <CardHeader>
-          <SchoolBrand className="justify-center" imgClassName="h-16 max-w-[10rem]" textClassName="text-xl" />
+          <SchoolBrand className="flex-col justify-center" imgClassName="h-20 w-20" textClassName="text-xl" />
           <CardTitle className="text-center text-base">Check-in system</CardTitle>
           <p className="text-center text-sm text-muted-foreground">เข้าสู่ระบบสำหรับเจ้าหน้าที่</p>
         </CardHeader>

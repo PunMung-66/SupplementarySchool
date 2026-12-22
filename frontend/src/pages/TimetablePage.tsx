@@ -57,7 +57,7 @@ export default function TimetablePage() {
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-3">
-          <SchoolBrand imgClassName="h-10" />
+          <SchoolBrand imgClassName="h-12 w-12" hideName />
           <div>
             <div className="text-xl font-bold">ตารางสอน {name ?? ""}</div>
             <div className="text-sm text-muted-foreground">ตารางประจำสัปดาห์ · {current.length} คลาส · {hours.toFixed(1)} ชม./สัปดาห์</div>

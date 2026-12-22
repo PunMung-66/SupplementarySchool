@@ -31,6 +31,10 @@ class PhotoStorage:
             old.unlink()
         return name
 
+    def delete(self, name: str | None) -> None:
+        if (p := self.path(name)) is not None:
+            p.unlink()
+
     def path(self, name: str | None) -> Path | None:
         if not name:
             return None

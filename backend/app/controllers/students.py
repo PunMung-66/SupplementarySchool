@@ -41,6 +41,11 @@ async def upload_photo(student_id: int, _: StaffDep, svc: StudentServiceDep, now
     return svc.to_out(svc.set_photo(student_id, await file.read(), now))
 
 
+@router.delete("/students/{student_id}/photo", response_model=StudentOut)
+def delete_photo(student_id: int, _: StaffDep, svc: StudentServiceDep, now: NowDep):
+    return svc.to_out(svc.delete_photo(student_id, now))
+
+
 @router.get("/students/{student_id}/photo")
 def get_photo(student_id: int, _: StaffDep, svc: StudentServiceDep):
     return FileResponse(svc.photo_file(student_id), media_type="image/jpeg")

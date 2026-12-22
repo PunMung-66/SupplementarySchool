@@ -3,11 +3,12 @@ import { Link, useNavigate } from "react-router-dom";
 import { IdCard, Pencil, Plus, Printer, Search, X } from "lucide-react";
 import { api, baht, UNIT_LABEL, type Course, type Outstanding, type Student } from "@/lib/api";
 import { useFeedback } from "@/components/feedback";
+import { StatusDot } from "@/components/StatusDot";
 import { fmtDateTime } from "@/lib/time";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { checkRequired, Field, Input, RequiredNote, Select, Textarea } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TBody, THead, Td, Th } from "@/components/ui/table";
 import { StudentAvatar } from "@/components/StudentAvatar";
@@ -76,28 +77,29 @@ export default function StudentsPage() {
                   <input type="checkbox" aria-label="Select all" checked={allSelected}
                     onChange={() => setSelected(allSelected ? new Set() : new Set(students.map((s) => s.id)))} />
                 </Th>
-                <Th>ID</Th><Th></Th><Th>Nickname</Th><Th>Name</Th><Th>Grade / School</Th><Th>Parent</Th><Th>Payment</Th><Th>Card</Th><Th></Th>
+                <Th>ID</Th><Th></Th><Th>Nickname</Th><Th>Name</Th><Th>Status</Th><Th className="whitespace-nowrap">Grade / School</Th><Th>Parent</Th><Th>Payment</Th><Th>Card</Th><Th></Th>
               </tr>
             </THead>
             <TBody>
               {students.map((s) => (
                 <tr key={s.id} className="hover:bg-muted/40">
                   <Td><input type="checkbox" aria-label={`เลือก ${s.nickname}`} checked={selected.has(s.id)} onChange={() => toggle(s.id)} /></Td>
-                  <Td className="font-mono text-xs">{s.student_code}</Td>
-                  <Td><StudentAvatar url={s.photo_url} className="h-10 w-8" /></Td>
+                  <Td className="whitespace-nowrap font-mono text-xs">{s.student_code}</Td>
+                  <Td><StudentAvatar url={s.photo_url} round className="h-9 w-9" /></Td>
                   <Td className="font-semibold"><Link to={`/students/${s.id}`} className="text-primary hover:underline">{s.nickname}</Link></Td>
-                  <Td>{s.first_name} {s.last_name}{s.status === "inactive" && <Badge variant="muted" className="ml-2">Inactive</Badge>}</Td>
-                  <Td className="text-muted-foreground">{[s.grade, s.school].filter(Boolean).join(" · ") || "-"}</Td>
-                  <Td className="text-muted-foreground">{[s.parent_name, s.parent_phone].filter(Boolean).join(" · ") || "-"}</Td>
+                  <Td className="max-w-40 truncate" title={`${s.first_name} ${s.last_name ?? ""}`}>{s.first_name} {s.last_name}</Td>
+                  <Td><StatusDot tone={s.status === "active" ? "success" : "muted"} label={s.status === "active" ? "Active" : "Inactive"} showLabel /></Td>
+                  <Td className="max-w-32 truncate text-xs text-muted-foreground" title={[s.grade, s.school].filter(Boolean).join(" · ")}>{[s.grade, s.school].filter(Boolean).join(" · ") || "-"}</Td>
+                  <Td className="max-w-36 truncate text-xs text-muted-foreground" title={[s.parent_name, s.parent_phone].filter(Boolean).join(" · ")}>{[s.parent_name, s.parent_phone].filter(Boolean).join(" · ") || "-"}</Td>
                   <Td><PayBadge o={owing.get(s.id)} /></Td>
-                  <Td>{s.active_card ? <Badge variant="success">มีบัตร</Badge> : <Badge variant="warning">ยังไม่มี</Badge>}</Td>
+                  <Td>{s.active_card ? <StatusDot tone="success" label="มีบัตร" showLabel /> : <StatusDot tone="warning" label="ยังไม่มี" showLabel />}</Td>
                   <Td className="whitespace-nowrap text-right">
                     <Button size="sm" variant="ghost" onClick={() => setCardFor(s)}><IdCard className="h-4 w-4" />Card</Button>
                     <Button size="sm" variant="ghost" onClick={() => setEditing(s)}><Pencil className="h-4 w-4" />Edit</Button>
                   </Td>
                 </tr>
               ))}
-              {!students.length && <tr><Td colSpan={10} className="py-10 text-center text-muted-foreground">ไม่พบนักเรียน</Td></tr>}
+              {!students.length && <tr><Td colSpan={11} className="py-10 text-center text-muted-foreground">ไม่พบนักเรียน</Td></tr>}
             </TBody>
           </Table>
         </CardContent>
@@ -125,6 +127,13 @@ export function StudentFormDialog({ student, onClose, onSaved }: { student: Stud
     student ? Object.fromEntries(Object.keys(EMPTY).map((k) => [k, (student as unknown as Record<string, string | null>)[k] ?? ""])) as typeof EMPTY : EMPTY,
   );
   const [photo, setPhoto] = useState<File | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  useEffect(() => {
+    if (!photo) { setPreview(null); return; }
+    const u = URL.createObjectURL(photo);
+    setPreview(u);
+    return () => URL.revokeObjectURL(u);
+  }, [photo]);
   const [error, setError] = useState("");
   const [errs, setErrs] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -192,7 +201,10 @@ export function StudentFormDialog({ student, onClose, onSaved }: { student: Stud
           <Field label="Parent name"><Input value={form.parent_name} onChange={set("parent_name")} /></Field>
           <Field label="Parent phone"><Input value={form.parent_phone} onChange={set("parent_phone")} inputMode="tel" /></Field>
           <Field label="Photo" className="sm:col-span-2">
-            <Input type="file" accept="image/*" onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} />
+            <div className="flex items-center gap-3">
+              <StudentAvatar url={preview ?? student?.photo_url} className="h-24 w-20 shrink-0" />
+              <Input type="file" accept="image/*" onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} />
+            </div>
           </Field>
           <Field label="Note" className="sm:col-span-2"><Textarea value={form.note} onChange={set("note")} /></Field>
           {!student && (
@@ -278,13 +290,13 @@ function CardDialog({ student, onClose, onChanged }: { student: Student; onClose
 }
 
 function PayBadge({ o }: { o: Outstanding | undefined }) {
-  if (!o) return <Badge variant="success">จ่ายครบ</Badge>;
-  const partial = o.packages.some((p) => p.pay_status === "partial");
+  if (!o) return <StatusDot tone="success" label="จ่ายครบ" showLabel />;
+  const partial = o.packages.some((p) => p.pay_status === "partial" || p.paid_total > 0);
+  const tip = `ค้าง ${baht(o.outstanding)} ฿` + (o.uncovered_value > 0 ? ` · เรียนแล้วยังไม่จ่าย ${baht(o.uncovered_value)} ฿` : "");
   return (
-    <div className="space-y-0.5">
-      <Badge variant={partial ? "warning" : "danger"}>{partial ? "ผ่อนอยู่" : "ยังไม่จ่าย"}</Badge>
-      <div className="text-xs text-muted-foreground">ค้าง {baht(o.outstanding)} ฿</div>
-      {o.uncovered_value > 0 && <div className="text-xs font-semibold text-red-600">เรียนแล้วยังไม่จ่าย {baht(o.uncovered_value)} ฿</div>}
-    </div>
+    <Link to="/payments" className="block whitespace-nowrap hover:underline" title={tip}>
+      <StatusDot tone={partial ? "warning" : "danger"} label={partial ? "ผ่อนอยู่" : "ยังไม่จ่าย"} showLabel />
+      <div className={cn("pl-4 font-mono text-[11px]", o.uncovered_value > 0 ? "text-red-600" : "text-muted-foreground")}>{baht(o.outstanding || o.uncovered_value)} ฿</div>
+    </Link>
   );
 }

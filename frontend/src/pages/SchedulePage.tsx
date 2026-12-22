@@ -45,7 +45,7 @@ export default function SchedulePage() {
       <p className="no-print text-sm text-muted-foreground">
         ตารางนี้ไว้ให้ครูและเจ้าหน้าที่ดูว่าครูคนไหนสอนวันไหน ใช้ห้องไหน เท่านั้น — การตัดชั่วโมงและค่าสอนคิดจากการเช็คชื่อจริง ไม่ได้คิดจากตารางนี้
       </p>
-      <div className="print-only hidden"><SchoolBrand showName /></div>
+      <div className="print-only hidden"><SchoolBrand /></div>
 
       <Card className="no-print">
         <CardContent className="flex flex-wrap items-end gap-3 p-3">

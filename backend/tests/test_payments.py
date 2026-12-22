@@ -129,3 +129,56 @@ def test_sale_paid_now(client, make_student, make_course, sell, paid_now, status
     kw = {} if paid_now is None else {"paid_now": paid_now}
     e = sell(make_student()["id"], make_course(price=3000)["id"], **kw)
     assert e["pay_status"] == status
+
+
+def test_payment_board_owing_paid_and_studied_today(client, clock, make_student, make_course, sell):
+    c = make_course(name="คณิต", price=3000)
+    full, half, none_ = make_student(nickname="ครบ"), make_student(nickname="ครึ่ง"), make_student(nickname="ยัง")
+    clock.set(2026, 12, 1, 3, 0)
+    sell(full["id"], c["id"])
+    e_half = sell(half["id"], c["id"], paid_now=1500)
+    sell(none_["id"], c["id"], paid_now=0)
+    clock.set(2026, 12, 21, 9, 0)
+    client.post("/api/scan", json={"student_id": none_["id"]})
+    rows = client.get("/api/payments/students").json()
+    assert [(r["nickname"], r["state"], r["outstanding"], r["studied_today_unpaid"]) for r in rows] == [
+        ("ยัง", "unpaid", 3000, True), ("ครึ่ง", "partial", 1500, False)]  # paid in full = not listed
+    assert rows[1]["last_paid_at"].startswith("2026-12-01")
+    assert {r["nickname"] for r in client.get("/api/payments/students", params={"all": True}).json()} == {"ครบ", "ครึ่ง", "ยัง"}
+    assert [r["nickname"] for r in client.get("/api/payments/students", params={"q": "ครึ่ง"}).json()] == ["ครึ่ง"]
+    # add a payment dated today -> paid in full -> drops off the default list
+    r = client.post(f"/api/enrollments/{e_half['id']}/payments", json={"amount": 1500, "method": "cash", "paid_at": "2026-12-21T16:30"})
+    assert r.status_code == 201
+    assert [x["nickname"] for x in client.get("/api/payments/students").json()] == ["ยัง"]
+
+
+def test_switch_course_keeps_old_checkins_and_money(client, clock, make_student, make_course, sell):
+    a, b = make_course(name="A", price=1000, amount=10), make_course(name="B", price=2000, amount=10)
+    s = make_student()
+    clock.set(2026, 12, 1, 3, 0)
+    old = sell(s["id"], a["id"], paid_now=0)
+    clock.set(2026, 12, 2, 9, 0)
+    rec = client.post("/api/scan", json={"student_id": s["id"]}).json()["attendance"]
+    # switch: add B, remove A (A has a check-in -> archived, history kept)
+    new = sell(s["id"], b["id"])
+    assert client.delete(f"/api/enrollments/{old['id']}").json()["archived"] is True
+    day = client.get("/api/dashboard/day", params={"day": "2026-12-02"}).json()["records"]
+    assert [(r["id"], r["enrollment_id"], r["course_name"]) for r in day] == [(rec["id"], old["id"], "A")]
+    rows = client.get("/api/payments/students").json()  # the removed course still owes for the class taken
+    # the removed course A still owes for the class taken; B (paid) is listed with it
+    assert [(p["course_name"], p["is_archived"]) for p in rows[0]["packages"]] == [("B", False), ("A", True)]
+    assert rows[0]["uncovered_value"] == 100
+    rev = client.get("/api/reports/revenue", params={"start": "2026-12-01", "end": "2026-12-31"}).json()
+    assert rev["earned"] == 100  # earned = what was studied (1 of 10 sessions of A)
+    assert new["pay_status"] == "paid"
+
+
+def test_photo_delete(client, make_student):
+    import io
+    from PIL import Image
+    s = make_student()
+    buf = io.BytesIO()
+    Image.new("RGB", (40, 40), "red").save(buf, "JPEG")
+    assert client.post(f"/api/students/{s['id']}/photo", files={"file": ("p.jpg", buf.getvalue(), "image/jpeg")}).json()["has_photo"]
+    out = client.delete(f"/api/students/{s['id']}/photo").json()
+    assert out["has_photo"] is False and out["photo_url"] is None

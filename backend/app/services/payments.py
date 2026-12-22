@@ -1,16 +1,16 @@
 """Payments (full or installments) for packages, and which used classes they cover."""
 
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from ..errors import Invalid, NotFound
 from ..models import Payment
 from ..repositories.payments import PaymentRepository
-from ..schemas import CoverageOut, OutstandingOut, PaymentIn, PaymentOut, UsageCoverage, VoidIn
-from ..timeutil import to_utc
+from ..schemas import CoverageOut, OutstandingOut, PaymentBoardRow, PaymentIn, PaymentOut, UsageCoverage, VoidIn
+from ..timeutil import local_date, to_utc
 from .money import ZERO, fifo, unit_price
-from .quota import QuotaService
+from .quota import QuotaService, day_start
 
 
 class PaymentService:
@@ -60,6 +60,44 @@ class PaymentService:
             enrollment=desc, payments=self._out(self.payments.for_enrollment(enr.id)),
             usage=[UsageCoverage(**r) for r in rows], prepaid_units=float(round(max(paid_units - used, ZERO), 2)),
         )
+
+    def board(self, now: datetime, show_all: bool = False, q: str | None = None) -> list[PaymentBoardRow]:
+        """Per student: price, paid, outstanding, last payment, state. Default: only students who still owe
+        (or took classes not paid for); show_all adds those who paid in full."""
+        packages = self.quota.describe(self.quota.enrollments.all(), now)
+        last = self.payments.last_paid({p.id for p in packages})
+        today = day_start(local_date(now))
+        came_today = self.payments.checked_in_between(today, today + timedelta(days=1))
+        students = self.quota.students.by_ids({p.student_id for p in packages})
+        by_student: dict[int, list] = defaultdict(list)
+        for p in packages:
+            # removed courses only matter while money is still owed on them
+            if p.is_archived and p.outstanding <= 0 and p.uncovered_units <= 0:
+                continue
+            by_student[p.student_id].append(p)
+        rows = []
+        for sid, ps in by_student.items():
+            price = round(sum(p.price for p in ps), 2)
+            paid = round(sum(p.paid_total for p in ps), 2)
+            owe = round(sum(p.outstanding for p in ps), 2)
+            unc = round(sum(p.uncovered_value for p in ps), 2)
+            if not show_all and owe <= 0 and unc <= 0:
+                continue
+            st = students.get(sid)
+            full = f"{st.first_name} {st.last_name or ''}".strip() if st else ""
+            if q and not any(q.lower() in (x or "").lower() for x in
+                             [ps[0].student_nickname, ps[0].student_code, full, *[p.course_name for p in ps]]):
+                continue
+            lp = [last[p.id] for p in ps if p.id in last]
+            rows.append(PaymentBoardRow(
+                student_id=sid, student_code=ps[0].student_code or "", nickname=ps[0].student_nickname or "",
+                full_name=full, student_status=st.status if st else "active",
+                price=price, paid=paid, outstanding=owe, uncovered_value=unc, last_paid_at=max(lp) if lp else None,
+                state="paid" if owe <= 0 and unc <= 0 else ("unpaid" if paid <= 0 else "partial"),
+                studied_today_unpaid=any((sid, p.id) in came_today and (p.uncovered_units > 0 or p.pay_status == "unpaid") for p in ps),
+                packages=sorted(ps, key=lambda p: (p.is_archived, p.purchased_at)),
+            ))
+        return sorted(rows, key=lambda r: (not r.studied_today_unpaid, -r.uncovered_value, -r.outstanding, r.nickname))
 
     def outstanding(self, now: datetime) -> list[OutstandingOut]:
         """Students with money still to pay or classes taken but not paid for (worst first)."""

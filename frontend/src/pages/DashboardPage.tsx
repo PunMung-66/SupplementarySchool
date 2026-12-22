@@ -4,9 +4,9 @@ import { Link } from "react-router-dom";
 import { api, baht, fmtQuota, STATUS_LABEL, type MissingFee, type MoneySummary, type Outstanding, type Attendance, type CourseBoardRow, type DayDetail, type Enrollment, type MonthSummary, type Student, type StudentMonth, type Teacher } from "@/lib/api";
 import { CourseAssign, useUsableCourses } from "@/components/CourseAssign";
 import { useFeedback } from "@/components/feedback";
+import { StatusDot } from "@/components/StatusDot";
 import { useTeachers } from "@/lib/useTeachers";
 import { notifyAttendanceChanged, useUnassignedCount } from "@/lib/unassigned";
-import { PackageBadge } from "@/components/PackageBadge";
 import { fmtThaiDate, fmtTime, hoursLabel, monthGrid, THAI_MONTHS, THAI_WEEKDAYS, todayBkk } from "@/lib/time";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -251,7 +251,10 @@ export default function DashboardPage() {
                   <tr key={p.id}>
                     <Td><Link className="font-semibold text-primary hover:underline" to={`/students/${p.student_id}`}>{p.student_nickname}</Link> <span className="text-xs text-muted-foreground">{p.student_code}</span></Td>
                     <Td>{p.course_name}</Td>
-                    <Td><PackageBadge status={p.status} remaining={p.remaining} unit={p.quota_unit} /></Td>
+                    <Td className="whitespace-nowrap">
+                      <StatusDot tone={p.status === "low" ? "warning" : "danger"} showLabel
+                        label={`เหลือ ${fmtQuota(p.remaining, p.quota_unit)} · ${p.status === "low" ? "ใกล้หมด" : p.status === "expired" ? "หมดอายุ" : "หมดแล้ว"}`} />
+                    </Td>
                   </tr>
                 ))}
               </TBody>
@@ -337,9 +340,11 @@ function RecordsTable({ records, teachers, onEdit, onDelete, onChanged, showDate
               <div className="text-xs text-muted-foreground">{r.student_code}</div>
             </Td>
             <Td>
-              <Badge variant={r.status === "present" ? "success" : r.status === "leave" ? "warning" : "danger"}>{STATUS_LABEL[r.status]}</Badge>
-              {r.forgot_checkout && <Badge variant="warning" className="ml-1">No check-out</Badge>}
-              {r.makeup_for_id && <Badge className="ml-1">ชดเชย</Badge>}
+              <div className="flex items-center gap-1.5">
+                <StatusDot tone={r.status === "present" ? "success" : r.status === "leave" ? "warning" : "danger"} label={STATUS_LABEL[r.status]} />
+                {r.forgot_checkout && <StatusDot tone="warning" label="ลืมสแกนออก (No check-out)" />}
+                {r.makeup_for_id && <span className="text-[10px] text-muted-foreground" title="เรียนชดเชย">ชดเชย</span>}
+              </div>
             </Td>
             <Td>{fmtTime(r.check_in_at)}</Td>
             <Td>{fmtTime(r.check_out_at)}</Td>
@@ -438,17 +443,22 @@ function OutstandingCard({ items }: { items: Outstanding[] }) {
   return (
     <Card className="border-red-200">
       <CardHeader>
-        <CardTitle>ค้างชำระค่าคอร์ส ({items.length} คน)</CardTitle>
-        <div className="text-sm text-muted-foreground">เรียงจากคนที่เรียนเกินยอดที่จ่ายมากที่สุด</div>
+        <div className="flex items-center justify-between gap-2">
+          <CardTitle>ค้างชำระค่าคอร์ส ({items.length} คน)</CardTitle>
+          <Link to="/payments" className="text-sm text-primary hover:underline">Payments page →</Link>
+        </div>
+        <div className="text-sm text-muted-foreground">เรียงจากคนที่เรียนเกินยอดที่จ่ายมากที่สุด · ชี้ที่คอร์สเพื่อดูยอดจ่ายแต่ละคอร์ส</div>
       </CardHeader>
       <CardContent className="p-0">
         <Table>
-          <THead><tr><Th>Student</Th><Th>Package</Th><Th className="text-right">Outstanding</Th><Th className="text-right">Taken, not paid</Th></tr></THead>
+          <THead><tr><Th>Student</Th><Th>Courses</Th><Th className="text-right">Outstanding</Th><Th className="text-right" title="ค่าเรียนที่เรียนไปแล้วแต่ยังไม่ได้จ่าย">Taken, not paid</Th></tr></THead>
           <TBody>
             {items.map((o) => (
               <tr key={o.student_id}>
-                <Td><Link to={`/students/${o.student_id}`} className="font-semibold text-primary hover:underline">{o.nickname}</Link> <span className="font-mono text-xs text-muted-foreground">{o.student_code}</span></Td>
-                <Td className="text-xs">{o.packages.map((p) => `${p.course_name} (จ่าย ${baht(p.paid_total)}/${baht(p.price)})`).join(", ")}</Td>
+                <Td className="whitespace-nowrap"><Link to={`/students/${o.student_id}`} className="font-semibold text-primary hover:underline">{o.nickname}</Link> <span className="font-mono text-[11px] text-muted-foreground">{o.student_code}</span></Td>
+                <Td className="max-w-72 truncate text-xs" title={o.packages.map((p) => `${p.course_name}: จ่าย ${baht(p.paid_total)}/${baht(p.price)}`).join("\n")}>
+                  {[...new Set(o.packages.map((p) => p.course_name))].join(", ")}
+                </Td>
                 <Td className="text-right font-mono">{baht(o.outstanding)}</Td>
                 <Td className={cn("text-right font-mono", o.uncovered_value > 0 && "font-bold text-red-600")}>{o.uncovered_value > 0 ? baht(o.uncovered_value) : "-"}</Td>
               </tr>

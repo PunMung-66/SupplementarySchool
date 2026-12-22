@@ -71,6 +71,11 @@ export interface UsageCoverage {
   state: PayStatus;
 }
 export interface Coverage { enrollment: Enrollment; payments: Payment[]; usage: UsageCoverage[]; prepaid_units: number }
+export interface PaymentBoardRow {
+  student_id: number; student_code: string; nickname: string; full_name: string; student_status: "active" | "inactive";
+  price: number; paid: number; outstanding: number; uncovered_value: number; last_paid_at: string | null;
+  state: PayStatus; studied_today_unpaid: boolean; packages: Enrollment[];
+}
 export interface Outstanding {
   student_id: number; student_code: string; nickname: string; outstanding: number; uncovered_value: number; packages: Enrollment[];
 }

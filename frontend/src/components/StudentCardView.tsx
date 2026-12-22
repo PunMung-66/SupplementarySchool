@@ -13,7 +13,7 @@ export function StudentCardView({ student, className }: { student: Student; clas
       style={{ width: "85.6mm", height: "54mm", printColorAdjust: "exact", WebkitPrintColorAdjust: "exact" }}
     >
       <div className="flex items-center gap-[2mm] bg-primary px-[3mm] py-[1.6mm] text-white" style={{ borderBottom: "0.8mm solid #ec4899" }}>
-        {theme.logo_url && <img src={theme.logo_url} alt="" className="h-[8mm] max-w-[16mm] rounded-[1mm] bg-white object-contain p-[0.3mm]" />}
+        {theme.logo_url && <img src={theme.logo_url} alt="" className="h-[8mm] w-[8mm] shrink-0 rounded-full bg-white object-cover" />}
         <div className="leading-tight">
           <div className="text-[3.4mm] font-bold">{school}</div>
           <div className="text-[2.1mm] text-blue-100">บัตรประจำตัวนักเรียน · STUDENT CARD</div>

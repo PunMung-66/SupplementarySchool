@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 
 from ..deps import AdminDep, NowDep, PaymentServiceDep, StaffDep
-from ..schemas import CoverageOut, OutstandingOut, PaymentIn, PaymentOut, VoidIn
+from ..schemas import CoverageOut, OutstandingOut, PaymentBoardRow, PaymentIn, PaymentOut, VoidIn
 
 router = APIRouter(prefix="/api", tags=["payments"])
 
@@ -22,6 +22,12 @@ def coverage(enrollment_id: int, _: StaffDep, svc: PaymentServiceDep, now: NowDe
 def void_payment(payment_id: int, data: VoidIn, user: AdminDep, svc: PaymentServiceDep, now: NowDep):
     """Payments are never deleted; voiding keeps who/when/why. Owner only."""
     return svc.void(payment_id, data, user.id, now)
+
+
+@router.get("/payments/students", response_model=list[PaymentBoardRow])
+def payment_board(_: StaffDep, svc: PaymentServiceDep, now: NowDep, all: bool = False, q: str | None = None):
+    """Payments page: students who still owe (all=true: everyone with a course)."""
+    return svc.board(now, all, q)
 
 
 @router.get("/payments/outstanding", response_model=list[OutstandingOut])

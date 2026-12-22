@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import {
-  BookOpen, CalendarRange, GraduationCap, HandCoins, LayoutDashboard, ListChecks, LogOut, Menu, QrCode,
+  Banknote, BookOpen, CalendarRange, GraduationCap, HandCoins, LayoutDashboard, ListChecks, LogOut, Menu, QrCode,
   Settings, UserCog, Users, Wallet, type LucideIcon,
 } from "lucide-react";
 import { ThemeProvider } from "@/lib/theme";
@@ -22,6 +22,7 @@ import UsersPage from "@/pages/UsersPage";
 import { CheckinRevenuePage, CourseRevenuePage } from "@/pages/ReportsPages";
 import SettingsPage from "@/pages/SettingsPage";
 import TeacherPayPage from "@/pages/TeacherPayPage";
+import PaymentsPage from "@/pages/PaymentsPage";
 import { FeedbackProvider } from "@/components/feedback";
 import { SchoolBrand } from "@/components/SchoolBrand";
 import { useUnassignedCount } from "@/lib/unassigned";
@@ -46,6 +47,7 @@ function Shell() {
         { items: [
           { to: "/scan", label: "Check-in", icon: QrCode },
           { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard, badge: unassigned },
+          { to: "/payments", label: "Payments", icon: Banknote },
           { to: "/schedule", label: "Schedule", icon: CalendarRange },
         ] },
         { title: "Data", items: [
@@ -69,7 +71,7 @@ function Shell() {
 
   const sidebar = (
     <nav className="flex h-full flex-col gap-4 overflow-y-auto p-3">
-      <SchoolBrand className="px-2 pt-1" textClassName="text-lg leading-tight" />
+      <SchoolBrand className="px-2 pt-1" imgClassName="h-11 w-11" textClassName="text-base" />
       {groups.map((g, i) => (
         <div key={i} className="space-y-0.5">
           {g.title && <div className="px-2 pb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{g.title}</div>}
@@ -98,7 +100,7 @@ function Shell() {
           <aside className="no-print fixed inset-y-0 left-0 z-40 hidden w-56 border-r border-border bg-card lg:block">{sidebar}</aside>
           <header className="no-print sticky top-0 z-30 flex items-center gap-2 border-b border-border bg-card px-3 py-2 lg:hidden">
             <Button variant="ghost" size="icon" onClick={() => setOpen(true)} aria-label="Open menu"><Menu className="h-5 w-5" /></Button>
-            <SchoolBrand imgClassName="h-7" />
+            <SchoolBrand imgClassName="h-8 w-8" textClassName="text-sm" />
             {!!unassigned && <span className="ml-auto rounded-full bg-amber-400 px-2 text-xs font-bold text-amber-950">{unassigned} ยังไม่ระบุคอร์ส</span>}
           </header>
           {open && (
@@ -120,6 +122,7 @@ function Shell() {
         <Routes>
           <Route path="/scan" element={<ScanPage />} />
           <Route path="/dashboard" element={<DashboardPage />} />
+          <Route path="/payments" element={<PaymentsPage />} />
           <Route path="/students" element={<StudentsPage />} />
           <Route path="/students/:id" element={<StudentDetailPage />} />
           <Route path="/courses" element={<CoursesPage />} />

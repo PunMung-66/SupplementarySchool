@@ -57,7 +57,7 @@ function LogoCard() {
       <CardContent className="space-y-3">
         <div className="flex h-28 items-center justify-center rounded-lg border border-dashed border-border bg-muted/40 p-3">
           {theme.logo_url
-            ? <img src={theme.logo_url} alt="logo" className="max-h-full max-w-full object-contain" />
+            ? <img src={theme.logo_url} alt="logo" className="h-24 w-24 rounded-full object-cover" />
             : <span className="text-lg font-bold text-primary">{theme.school_name || "ยังไม่มีโลโก้"}</span>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -67,7 +67,7 @@ function LogoCard() {
           {theme.logo_url && <Button variant="outline" className="text-destructive" onClick={() => void remove()}><Trash2 className="h-4 w-4" />Delete logo</Button>}
         </div>
         <p className="text-xs text-muted-foreground">
-          PNG, JPG หรือ SVG ไม่เกิน 2 MB · ใช้ในเมนู หน้าเข้าสู่ระบบ บัตรนักเรียน และหน้าพิมพ์ · ถ้าไม่มีโลโก้ ระบบจะแสดงชื่อโรงเรียนแทน
+          PNG, JPG หรือ SVG ไม่เกิน 2 MB · แสดงเป็นวงกลม (ใช้รูปสี่เหลี่ยมจัตุรัสจะสวยที่สุด) · ใช้ในเมนู หน้าเข้าสู่ระบบ บัตรนักเรียน และหน้าพิมพ์ · ถ้าไม่มีโลโก้ ระบบจะแสดงชื่อโรงเรียนแทน
           · ไฟล์ SVG จะไม่ถูกใส่ในไฟล์บัตร PNG ที่ดาวน์โหลด (ใช้ PNG/JPG ถ้าต้องการให้มีบนบัตร)
         </p>
       </CardContent>

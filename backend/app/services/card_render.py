@@ -5,7 +5,7 @@ from io import BytesIO
 from pathlib import Path
 
 import qrcode
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
@@ -100,7 +100,13 @@ def render_card(student: Student, token: str | None, photo: Path | None = None) 
             logo = None
     text_x = 136
     if logo:
-        logo = ImageOps.contain(logo, (90, 90))
+        # round logo: crop to a centred square, then a circular mask
+        logo = ImageOps.fit(logo, (90 * 4, 90 * 4), Image.LANCZOS)
+        mask = Image.new("L", logo.size, 0)
+        ImageDraw.Draw(mask).ellipse([0, 0, logo.size[0] - 1, logo.size[1] - 1], fill=255)
+        mask = ImageChops.multiply(mask, logo.getchannel("A"))
+        logo.putalpha(mask)
+        logo = logo.resize((90, 90), Image.LANCZOS)
         img.paste(logo, logo_box[:2], logo)
     else:
         text_x = 32  # no logo uploaded: just the school name, no placeholder

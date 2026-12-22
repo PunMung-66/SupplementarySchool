@@ -11,6 +11,26 @@ from .base import BaseRepository
 class PaymentRepository(BaseRepository[Payment]):
     model = Payment
 
+    def last_paid(self, enrollment_ids: set[int]) -> dict[int, datetime]:
+        """Latest (not voided) payment time per package."""
+        if not enrollment_ids:
+            return {}
+        rows = self.session.exec(
+            select(Payment.enrollment_id, func.max(Payment.paid_at))
+            .where(col(Payment.enrollment_id).in_(enrollment_ids), col(Payment.voided_at).is_(None))
+            .group_by(Payment.enrollment_id)
+        ).all()
+        return {eid: at for eid, at in rows}
+
+    def checked_in_between(self, start: datetime, end: datetime) -> set[tuple[int, int]]:
+        """(student_id, enrollment_id) of present check-ins on a course in [start, end) (check-in time)."""
+        rows = self.session.exec(
+            select(Attendance.student_id, Attendance.enrollment_id)
+            .where(Attendance.status == "present", col(Attendance.enrollment_id).is_not(None),
+                   col(Attendance.check_in_at) >= start, col(Attendance.check_in_at) < end)
+        ).all()
+        return {(s, e) for s, e in rows}
+
     def for_enrollment(self, enrollment_id: int) -> list[Payment]:
         return list(self.session.exec(
             select(Payment).where(Payment.enrollment_id == enrollment_id).order_by(Payment.paid_at, Payment.id)

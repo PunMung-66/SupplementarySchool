@@ -55,6 +55,13 @@ class StudentService:
         s.updated_at = now
         return self.students.save(s)
 
+    def delete_photo(self, student_id: int, now: datetime) -> Student:
+        s = self.get(student_id)
+        self.photos.delete(s.photo_path)
+        s.photo_path = None
+        s.updated_at = now
+        return self.students.save(s)
+
     def photo_file(self, student_id: int) -> Path:
         p = self.photos.path(self.get(student_id).photo_path)
         if p is None:

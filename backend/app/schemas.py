@@ -689,6 +689,23 @@ class CoverageOut(BaseModel):
     prepaid_units: float  # paid for but not used yet
 
 
+class PaymentBoardRow(BaseModel):
+    """Payments page: one student and the money side of their courses."""
+    student_id: int
+    student_code: str
+    nickname: str
+    full_name: str
+    student_status: str
+    price: float  # all courses
+    paid: float
+    outstanding: float
+    uncovered_value: float  # classes taken but not paid
+    last_paid_at: datetime | None = None
+    state: Literal["paid", "partial", "unpaid"]
+    studied_today_unpaid: bool = False  # came today on a course that is not paid for
+    packages: list["EnrollmentOut"]
+
+
 class OutstandingOut(BaseModel):
     student_id: int
     student_code: str
