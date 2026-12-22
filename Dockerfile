@@ -30,12 +30,13 @@ RUN pip install -r requirements.txt
 COPY backend/ ./
 COPY --from=web /src/frontend/dist /app/frontend/dist
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
+COPY docker/backup.sh /usr/local/bin/km-backup
 
 # non-root; uid 1000 so a bind-mounted ./data owned by the first Linux user just works
 RUN useradd --uid 1000 --create-home km \
  && mkdir -p /app/backend/data \
  && chown -R km:km /app/backend/data \
- && chmod +x /usr/local/bin/entrypoint.sh
+ && chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/km-backup
 USER km
 
 VOLUME ["/app/backend/data"]

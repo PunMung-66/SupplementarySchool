@@ -157,25 +157,27 @@ docker compose up -d --build              # migrations run on start; data is kep
 
 #### Backup and restore / สำรองและกู้ข้อมูล
 
-Back up while the system runs, with SQLite's online backup (safe even during check-ins):
+`km-backup` (inside the image) makes an online SQLite backup of `app.db`, safe even during check-ins, into
+`data/backups/` in the volume, and keeps the newest 14 (`KM_BACKUP_KEEP`). On the server it also runs
+automatically before every Watchtower update (see "Deploy to the server").
 
 ```bash
-docker compose exec app python -c "import sqlite3; sqlite3.connect('data/app.db').backup(sqlite3.connect('data/backup.db'))"
-docker compose cp app:/app/backend/data/backup.db ./backup-$(date +%F).db
-docker compose cp app:/app/backend/data/photos ./photos-backup     # student photos (and the logo is in data/)
+docker compose exec app km-backup                                  # prints the new file name
+docker compose cp app:/app/backend/data/backups ./backups          # copy them off the volume
+docker compose cp app:/app/backend/data/photos ./photos-backup     # student photos (the logo is in data/)
 ```
 
-Nightly on Linux, keeping 30 days (`crontab -e`):
+Nightly at 02:30 on Linux (`crontab -e`). Copy the folder to another disk / cloud too, the volume lives on the same disk:
 
 ```bash
-30 2 * * * cd /srv/km && docker compose exec -T app python -c "import sqlite3; sqlite3.connect('data/app.db').backup(sqlite3.connect('data/backup.db'))" && docker compose cp app:/app/backend/data/backup.db /srv/km/backups/app-$(date +\%F).db && find /srv/km/backups -name 'app-*.db' -mtime +30 -delete
+30 2 * * * docker exec km-attendance km-backup nightly >/dev/null && docker cp km-attendance:/app/backend/data/backups /opt/kru-muay/
 ```
 
-Restore: stop the app, copy the backup in as `app.db`, start again.
+Restore: stop the app, copy a backup in as `app.db`, start again.
 
 ```bash
 docker compose stop app
-docker compose cp ./backup-2026-12-22.db app:/app/backend/data/app.db
+docker compose cp ./backups/app-20261222-023000-nightly.db app:/app/backend/data/app.db
 docker compose start app
 ```
 
@@ -225,11 +227,94 @@ docker build -t km-attendance .           # the same image CI builds
 
 1. **backend**: Python 3.13, `pip install`, `pytest`
 2. **frontend**: Node 24, `npm ci`, `npm test`, `npm run build`
-3. **docker** (after both pass): builds the image, starts it and checks `/api/health`.
-   A tag such as `v1.0.0` also pushes the image to `ghcr.io/<owner>/<repo>` using the built-in `GITHUB_TOKEN`
-   (no extra secrets). The server can then use that image instead of building it.
+3. **docker** (after both pass): builds the image, starts it, checks `/api/health` and `km-backup`.
+4. **CD, only for a tag `v*`**: pushes the image to `ghcr.io/<owner>/<repo>` with the tags `1.2.0`, `1.2`,
+   the commit sha and `latest`, using the built-in `GITHUB_TOKEN` (no secrets to set up). The server's
+   Watchtower sees the new `latest` within 5 minutes and updates itself.
 
-The workflow starts once the repository is on GitHub (`git remote add origin ...` and push).
+Release a version / ปล่อยเวอร์ชันใหม่ขึ้น server:
+
+```powershell
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+Pushes to `main` only test and build; nothing reaches the server until you tag. The workflow starts once the
+repository is on GitHub (`git remote add origin ...` and push).
+
+## Deploy to the server (CD) / ติดตั้งบนเครื่อง server
+
+The server pulls new versions itself (pull-based): no SSH, no open ports, GitHub never logs into it.
+Commands for Ubuntu / Debian; run them on the server.
+
+**1. Docker and Tailscale**
+
+```bash
+curl -fsSL https://get.docker.com | sudo sh
+sudo usermod -aG docker $USER          # log out and in again
+curl -fsSL https://tailscale.com/install.sh | sh
+sudo tailscale up
+```
+
+**2. Let the server read the image** (only if the GitHub package is private; a public one needs no login).
+On GitHub: Settings → Developer settings → Personal access tokens → Tokens (classic) → scope **`read:packages` only**.
+
+```bash
+docker login ghcr.io -u <github-user>          # paste the token as the password
+```
+
+For a public package still create the file Watchtower reads: `mkdir -p ~/.docker && [ -f ~/.docker/config.json ] || echo '{}' > ~/.docker/config.json`.
+
+**3. Server folder with the compose file and `.env`**
+
+```bash
+sudo mkdir -p /opt/kru-muay && sudo chown $USER /opt/kru-muay && cd /opt/kru-muay
+curl -fsSLo docker-compose.yml https://raw.githubusercontent.com/<owner>/<repo>/main/deploy/docker-compose.yml
+curl -fsSLo .env https://raw.githubusercontent.com/<owner>/<repo>/main/backend/.env.example
+```
+
+(For a private repo copy the two files with `scp` or a USB stick instead: `deploy/docker-compose.yml` and
+`backend/.env.example` → `.env`.) Then edit `.env`:
+
+```bash
+KM_IMAGE=ghcr.io/<owner>/<repo>        # lower case
+KM_TAG=latest                          # follow every release; a fixed version (1.2.0) stops auto-updates
+APP_SECRET_KEY=<long random string>    # python3 -c "import secrets; print(secrets.token_urlsafe(48))"
+APP_SCHOOL_NAME=รร.สอนพิเศษครูหมวย
+```
+
+**4. First run**
+
+```bash
+docker compose up -d
+docker compose ps                      # km-attendance "healthy", km-watchtower "Up"
+docker compose exec app python -m app.cli create-admin --username admin --name "ครูหมวย"
+sudo tailscale serve --bg 8000         # https://<machine>.<tailnet>.ts.net  (HTTPS for the webcam)
+```
+
+Add the nightly backup cron from "Backup and restore" above. Moving the current data in: see "Move the
+current Windows data into Docker".
+
+**Updates** happen by themselves after `git push origin vX.Y.Z`: Watchtower backs up the database
+(`km-backup pre-update`), pulls the image, restarts the app (migrations run on start) and deletes the old image.
+`docker logs km-watchtower` shows what it did. (Watchtower here is the maintained fork `nickfedor/watchtower`; the
+original `containrrr/watchtower` is archived and does not start on Docker Engine 29+.) Watchtower only touches containers labelled for it, never other
+containers on the server.
+
+**Deploy by hand / อัปเดตทันทีไม่ต้องรอ 5 นาที:**
+
+```bash
+cd /opt/kru-muay && docker compose pull && docker compose up -d
+```
+
+**Roll back / ย้อนเวอร์ชัน:** set `KM_TAG` in `.env` to the previous version (for example `1.1.0`, or a commit
+sha), then `docker compose up -d`. A fixed tag stops Watchtower from moving it forward; set `KM_TAG=latest`
+again once a fixed release is out. If the new version had already changed the database, restore the
+`pre-update` backup too (see "Backup and restore").
+
+**Other ways (not set up):** a GitHub runner installed on the server (deploys at once, but only safe for a
+private repo), or GitHub-hosted jobs that join the tailnet with `tailscale/github-action` and run
+`docker compose pull && up -d` over Tailscale SSH (needs SSH on the server and secrets in GitHub).
 
 ## How it works / กติกาหลัก
 - **Scan:** first scan of the day = check-in (`present`/`qr`). Next scan = check-out, `billable_hours` = duration rounded to the nearest 0.5 h (1h14m → 1.0, 1h15m → 1.5). More scans → "สแกนออกไปแล้ว". Scans within `APP_DUPLICATE_SCAN_SECONDS` (default 60) of the last one are ignored as duplicates. The day is the Bangkok date (a scan at 23:30 UTC counts on the next Bangkok day).
@@ -377,7 +462,7 @@ Run `alembic upgrade head` (migration 0010, keeps all old data).
 
 ## Deploy without Docker (Linux service)
 
-The Docker way above is recommended. Without Docker:
+The Docker way above ("Deploy to the server") is recommended. Without Docker:
 
 ```bash
 cd frontend && npm ci && npm run build        # FastAPI serves frontend/dist on the same port

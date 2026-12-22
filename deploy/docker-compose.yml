@@ -1,0 +1,42 @@
+# Production on the school server: runs the image CI pushed to ghcr.io (nothing is built here).
+# Copy this file and .env to the server folder (e.g. /opt/kru-muay), then: docker compose up -d
+# Watchtower checks ghcr.io every 5 minutes; when the tag below has a new image it backs up the
+# database (km-backup), pulls, restarts the app (migrations run on start) and deletes the old image.
+name: km
+services:
+  app:
+    image: ${KM_IMAGE:?set KM_IMAGE in .env, e.g. ghcr.io/owner/repo}:${KM_TAG:-latest}
+    container_name: km-attendance
+    restart: unless-stopped
+    env_file: .env                  # APP_SECRET_KEY, APP_SCHOOL_NAME, KM_IMAGE, KM_TAG (only on the server)
+    environment:
+      APP_DATA_DIR: /app/backend/data
+      APP_DATABASE_URL: sqlite:////app/backend/data/app.db
+      APP_COOKIE_SECURE: ${APP_COOKIE_SECURE:-true}   # true behind tailscale serve (HTTPS)
+    ports:
+      - "127.0.0.1:8000:8000"       # tailscale serve --bg 8000 publishes it over HTTPS
+    volumes:
+      - km-data:/app/backend/data   # app.db, backups/, photos/, logo
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
+      com.centurylinklabs.watchtower.lifecycle.pre-update: "km-backup pre-update"
+      com.centurylinklabs.watchtower.lifecycle.pre-update-timeout: "2"   # minutes
+
+  watchtower:
+    # maintained fork; the original containrrr/watchtower is archived and fails on Docker Engine 29+
+    image: nickfedor/watchtower:latest
+    container_name: km-watchtower
+    restart: unless-stopped
+    environment:
+      WATCHTOWER_LABEL_ENABLE: "true"       # only containers labelled above (this app), never others
+      WATCHTOWER_POLL_INTERVAL: "300"       # every 5 minutes
+      WATCHTOWER_CLEANUP: "true"            # delete the old image after an update
+      WATCHTOWER_LIFECYCLE_HOOKS: "true"    # run km-backup before updating
+      DOCKER_CONFIG: /                      # read /config.json (the docker login below)
+      TZ: Asia/Bangkok
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${HOME}/.docker/config.json:/config.json:ro   # the server's `docker login ghcr.io` (private package)
+
+volumes:
+  km-data:
