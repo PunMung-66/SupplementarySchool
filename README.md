@@ -157,29 +157,38 @@ docker compose up -d --build              # migrations run on start; data is kep
 
 #### Backup and restore / สำรองและกู้ข้อมูล
 
-`km-backup` (inside the image) makes an online SQLite backup of `app.db`, safe even during check-ins, into
-`data/backups/` in the volume, and keeps the newest 14 (`KM_BACKUP_KEEP`). On the server it also runs
-automatically before every Watchtower update (see "Deploy to the server").
+`km-backup` (inside the image) writes two files into `data/backups/` and keeps the newest 14 of each (`KM_BACKUP_KEEP`):
+
+- `app-<time>.db`: an online SQLite backup of the database, safe even during check-ins
+- `files-<time>.tar.gz`: student photos (`photos/`) and the uploaded logo
+
+On the server `data/backups/` is the folder `/opt/kru-muay/backups` (a bind mount, outside the `km-data` volume), so the
+backups survive even if the volume is deleted. `km-backup` also runs automatically before every Watchtower update.
 
 ```bash
-docker compose exec app km-backup                                  # prints the new file name
-docker compose cp app:/app/backend/data/backups ./backups          # copy them off the volume
-docker compose cp app:/app/backend/data/photos ./photos-backup     # student photos (the logo is in data/)
+docker compose exec app km-backup              # by hand; prints the new file names
 ```
 
-Nightly at 02:30 on Linux (`crontab -e`). Copy the folder to another disk / cloud too, the volume lives on the same disk:
+Nightly at 02:30 on the server (`crontab -e`):
 
 ```bash
-30 2 * * * docker exec km-attendance km-backup nightly >/dev/null && docker cp km-attendance:/app/backend/data/backups /opt/kru-muay/
+30 2 * * * cd /opt/kru-muay && docker compose exec -T app km-backup nightly >/dev/null
 ```
 
-Restore: stop the app, copy a backup in as `app.db`, start again.
+The folder is still on the same disk as the database: copy it off the machine as well, for example to Google
+Drive with `rclone sync /opt/kru-muay/backups gdrive:kru-muay-backups` in the same cron, or to a USB disk.
+
+Restore: stop the app, copy the database back in (and the photos if needed), start again.
 
 ```bash
 docker compose stop app
-docker compose cp ./backups/app-20261222-023000-nightly.db app:/app/backend/data/app.db
+docker compose cp backups/app-20261222-023000-nightly.db app:/app/backend/data/app.db
+docker compose run --rm --no-deps --entrypoint sh app -c "tar -xzf data/backups/files-20261222-023000-nightly.tar.gz -C data"   # photos + logo
 docker compose start app
 ```
+
+On the dev machine (`docker-compose.yml` in the repo root) there is no bind mount: the backups stay in the volume,
+copy them out with `docker compose cp app:/app/backend/data/backups ./backups`.
 
 **Move the current Windows data into Docker / ย้ายข้อมูลเดิมเข้า Docker:** `docker compose up -d`, then
 `docker compose stop app`, `docker compose cp backend/data/app.db app:/app/backend/data/app.db` (and
@@ -269,6 +278,7 @@ For a public package still create the file Watchtower reads: `mkdir -p ~/.docker
 
 ```bash
 sudo mkdir -p /opt/kru-muay && sudo chown $USER /opt/kru-muay && cd /opt/kru-muay
+mkdir -p backups && sudo chown 1000:1000 backups   # the app runs as uid 1000 and writes backups here
 curl -fsSLo docker-compose.yml https://raw.githubusercontent.com/<owner>/<repo>/main/deploy/docker-compose.yml
 curl -fsSLo .env https://raw.githubusercontent.com/<owner>/<repo>/main/backend/.env.example
 ```
@@ -292,7 +302,7 @@ docker compose exec app python -m app.cli create-admin --username admin --name "
 sudo tailscale serve --bg 8000         # https://<machine>.<tailnet>.ts.net  (HTTPS for the webcam)
 ```
 
-Add the nightly backup cron from "Backup and restore" above. Moving the current data in: see "Move the
+Add the nightly backup cron from "Backup and restore" above (backups land in `/opt/kru-muay/backups`). Moving the current data in: see "Move the
 current Windows data into Docker".
 
 **Updates** happen by themselves after `git push origin vX.Y.Z`: Watchtower backs up the database

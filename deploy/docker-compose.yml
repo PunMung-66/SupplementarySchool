@@ -16,7 +16,8 @@ services:
     ports:
       - "127.0.0.1:8000:8000"       # tailscale serve --bg 8000 publishes it over HTTPS
     volumes:
-      - km-data:/app/backend/data   # app.db, backups/, photos/, logo
+      - km-data:/app/backend/data   # app.db, photos/, logo
+      - ./backups:/app/backend/data/backups   # km-backup output, a plain folder on the server (mkdir + chown 1000 first)
     labels:
       com.centurylinklabs.watchtower.enable: "true"
       com.centurylinklabs.watchtower.lifecycle.pre-update: "km-backup pre-update"
