@@ -279,8 +279,8 @@ For a public package still create the file Watchtower reads: `mkdir -p ~/.docker
 ```bash
 sudo mkdir -p /opt/kru-muay && sudo chown $USER /opt/kru-muay && cd /opt/kru-muay
 mkdir -p backups && sudo chown 1000:1000 backups   # the app runs as uid 1000 and writes backups here
-curl -fsSLo docker-compose.yml https://raw.githubusercontent.com/<owner>/<repo>/main/deploy/docker-compose.yml
-curl -fsSLo .env https://raw.githubusercontent.com/<owner>/<repo>/main/deploy/.env.example
+curl -fsSLo docker-compose.yml https://raw.githubusercontent.com/<owner>/<repo>/master/deploy/docker-compose.yml
+curl -fsSLo .env https://raw.githubusercontent.com/<owner>/<repo>/master/deploy/.env.example
 ```
 
 (For a private repo copy the two files with `scp` or a USB stick instead: `deploy/docker-compose.yml` and
