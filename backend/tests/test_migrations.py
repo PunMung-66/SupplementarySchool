@@ -97,3 +97,18 @@ def test_upgrade_preserves_existing_rows(tmp_path):
     fks = {(tuple(f["constrained_columns"]), f["referred_table"]) for f in inspect(eng).get_foreign_keys("attendance")}
     assert (("enrollment_id",), "enrollments") in fks and (("makeup_for_id",), "attendance") in fks
     eng.dispose()
+
+
+def test_course_type_changes_added_to_a_db_already_at_the_first_0011(tmp_path):
+    """v1.0.1 / v1.0.2 shipped 0011 without course_type_changes; such a DB must get it from 0012."""
+    url = f"sqlite:///{(tmp_path / 'old0011.db').as_posix()}"
+    cfg = Config(str(BACKEND / "alembic.ini"))
+    cfg.set_main_option("script_location", str(BACKEND / "alembic"))
+    cfg.set_main_option("sqlalchemy.url", url)
+    cfg.attributes["configure_logger"] = False
+    command.upgrade(cfg, "0011")
+    eng = create_engine(url)
+    assert "course_type_changes" not in inspect(eng).get_table_names()   # as the server has it
+    command.upgrade(cfg, "head")
+    assert "course_type_changes" in inspect(eng).get_table_names()
+    eng.dispose()

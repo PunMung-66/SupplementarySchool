@@ -123,6 +123,8 @@ docker compose exec app python -m app.cli create-admin --username admin --name "
 The site is now on http://localhost:8000 (only on this machine). What the container does:
 - builds the React app, then serves it and the API from one Python process on port 8000;
 - runs `alembic upgrade head` every time it starts, so a new version upgrades the database by itself;
+  **never edit a migration that a released version already has**: a database already at that revision
+  skips it (that is how v1.0.3 missed `course_type_changes`, fixed by 0012). Add a new migration instead;
 - keeps everything that changes in the `km-data` volume (`/app/backend/data`): `app.db`, student photos and the uploaded logo;
 - has Thai fonts (Garuda, Noto Sans Thai) and `libraqm` so the PNG/PDF cards render Thai correctly;
 - runs as a normal user (uid 1000), not root, and reports its health from `/api/health` (`docker ps` shows `healthy`).
