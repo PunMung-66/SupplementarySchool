@@ -24,6 +24,18 @@ def void_payment(payment_id: int, data: VoidIn, user: AdminDep, svc: PaymentServ
     return svc.void(payment_id, data, user.id, now)
 
 
+@router.put("/payments/{payment_id}", response_model=PaymentOut)
+def update_payment(payment_id: int, data: PaymentIn, _: StaffDep, svc: PaymentServiceDep, now: NowDep):
+    """Fix a payment (amount, date, method, note). No edit history is kept."""
+    return svc.update(payment_id, data, now)
+
+
+@router.delete("/payments/{payment_id}", status_code=204)
+def delete_payment(payment_id: int, _: StaffDep, svc: PaymentServiceDep):
+    """Delete a payment for good."""
+    svc.delete(payment_id)
+
+
 @router.get("/payments/students", response_model=list[PaymentBoardRow])
 def payment_board(_: StaffDep, svc: PaymentServiceDep, now: NowDep, all: bool = False, q: str | None = None):
     """Payments page: students who still owe (all=true: everyone with a course)."""
@@ -50,5 +62,5 @@ def record_visit_payment(attendance_id: int, data: PaymentIn, user: StaffDep, sv
 
 @router.put("/attendance/{attendance_id}/paid", response_model=VisitPaymentsOut)
 def set_visit_paid(attendance_id: int, data: VisitPaidIn, user: StaffDep, svc: PaymentServiceDep, now: NowDep):
-    """The "Paid" tick of a per-visit charge: paid in full now, or not paid (its payments are voided)."""
+    """The "Paid" tick of a per-visit charge: paid in full now, or not paid (its payments are deleted)."""
     return svc.set_visit_paid(attendance_id, data, user.id, now)

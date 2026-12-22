@@ -8,6 +8,7 @@ import {
 import { fmtDateOf, fmtDateTime, fmtThaiDate, fmtTime, hoursLabel, THAI_MONTHS, todayBkk } from "@/lib/time";
 import { useFeedback, useRemove } from "@/components/feedback";
 import { StudentFormDialog } from "@/pages/StudentsPage";
+import { PaymentActions } from "@/components/PaymentActions";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { checkRequired, DateInput, Field, Input, RequiredNote, Select } from "@/components/ui/input";
@@ -17,7 +18,6 @@ import { Table, TBody, THead, Td, Th } from "@/components/ui/table";
 import { StudentAvatar } from "@/components/StudentAvatar";
 import { StatusDot } from "@/components/StatusDot";
 import { PackageBadge } from "@/components/PackageBadge";
-import { useAuth } from "@/lib/auth";
 
 /** expires_at is the first instant the course is invalid -> the last valid day (ISO date) */
 const lastValidIso = (iso: string | null) => (iso ? todayBkk(new Date(new Date(iso).getTime() - 1)) : "");
@@ -458,7 +458,6 @@ const USE_STATE = {
 
 /** Installments of one package: record a payment, history (void = owner only), and which classes are paid for. */
 function PaymentsDialog({ pkg, onClose, onChanged }: { pkg: Enrollment; onClose: () => void; onChanged: () => void }) {
-  const { user } = useAuth();
   const [cov, setCov] = useState<Coverage | null>(null);
   const [amount, setAmount] = useState("");
   const [method, setMethod] = useState<PayMethod | "">("cash");
@@ -478,17 +477,6 @@ function PaymentsDialog({ pkg, onClose, onChanged }: { pkg: Enrollment; onClose:
     try {
       await api(`/api/enrollments/${pkg.id}/payments`, { method: "POST", json: { amount: Number(amount), method: method || null, note: note || null } });
       setNote("");
-      await load();
-      onChanged();
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  }
-  async function voidPayment(id: number) {
-    const reason = window.prompt("Void this payment? Reason (optional) · เหตุผล (ไม่บังคับ)", "");
-    if (reason === null) return;
-    try {
-      await api(`/api/payments/${id}/void`, { method: "POST", json: { reason } });
       await load();
       onChanged();
     } catch (err) {
@@ -544,7 +532,7 @@ function PaymentsDialog({ pkg, onClose, onChanged }: { pkg: Enrollment; onClose:
                       <Td className="text-xs">{p.note}{p.voided_at && <span className="ml-1 no-underline">(ยกเลิก: {p.void_reason} · {p.voided_by_name})</span>}</Td>
                       <Td className="text-xs">{p.received_by_name}</Td>
                       <Td className="text-right">
-                        {!p.voided_at && user?.role === "admin" && <Button size="sm" variant="ghost" onClick={() => void voidPayment(p.id)}>Cancel</Button>}
+                        <PaymentActions p={p} onChanged={async () => { await load(); onChanged(); }} />
                       </Td>
                     </tr>
                   ))}

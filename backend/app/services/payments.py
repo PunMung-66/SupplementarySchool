@@ -52,6 +52,35 @@ class PaymentService:
         p.voided_at, p.voided_by, p.void_reason = now, user_id, data.reason
         return self._out([self.payments.save(p)])[0]
 
+    def update(self, payment_id: int, data: PaymentIn, now: datetime) -> PaymentOut:
+        """Fix a payment in place (amount, date, method, note). Only the saved values are kept: no edit history."""
+        p = self._live(payment_id)
+        if p.enrollment_id is not None:
+            enr = self.quota.get(p.enrollment_id)
+            others = self.payments.paid_totals({enr.id}).get(enr.id, ZERO) - Decimal(p.amount)
+            if others + data.amount > Decimal(enr.price):
+                raise Invalid(f"ยอดเกินราคาคอร์ส (รับได้อีกไม่เกิน {Decimal(enr.price) - others:,.2f} บาท)")
+        elif p.attendance_id is not None:
+            rec = self._visit(p.attendance_id)
+            others = self.payments.visit_paid_totals({rec.id}).get(rec.id, ZERO) - Decimal(p.amount)
+            if others + data.amount > Decimal(rec.fee):
+                raise Invalid(f"ยอดเกินค่าเรียนครั้งนี้ (รับได้อีกไม่เกิน {Decimal(rec.fee) - others:,.2f} บาท)")
+        p.amount = data.amount.quantize(Decimal("0.01"))
+        if data.paid_at:
+            p.paid_at = to_utc(data.paid_at)
+        p.method, p.note = data.method, (data.note or "").strip() or None
+        return self._out([self.payments.save(p)])[0]
+
+    def delete(self, payment_id: int) -> None:
+        """Remove a payment for good (a mistake, or the money was not received after all)."""
+        self.payments.delete(self._live(payment_id))
+
+    def _live(self, payment_id: int) -> Payment:
+        p = self.payments.get(payment_id)
+        if p is None:
+            raise NotFound("ไม่พบรายการชำระเงิน")
+        return p
+
     def coverage(self, enrollment_id: int, now: datetime) -> CoverageOut:
         enr = self.quota.get(enrollment_id)
         desc = self.quota.describe([enr], now)[0]
@@ -117,7 +146,7 @@ class PaymentService:
         return self._out([p])[0]
 
     def set_visit_paid(self, attendance_id: int, data: VisitPaidIn, user_id: int, now: datetime) -> VisitPaymentsOut:
-        """The "Paid" tick: paid = one payment of what is left (dated now); not paid = void its payments."""
+        """The "Paid" tick: paid = one payment of what is left (dated now); not paid = its payments are deleted."""
         rec = self._visit(attendance_id)
         paid = self.payments.visit_paid_totals({rec.id}).get(rec.id, ZERO)
         if data.paid:
@@ -127,9 +156,7 @@ class PaymentService:
                                            method=data.method, note="ติ๊กจ่ายแล้ว", received_by=user_id, created_at=now))
         else:
             for p in self.payments.for_attendance(rec.id):
-                if p.voided_at is None:
-                    p.voided_at, p.voided_by, p.void_reason = now, user_id, "เอาติ๊กจ่ายแล้วออก"
-                    self.payments.save(p)
+                self.payments.delete(p)
         return self.visit_detail(rec.id)
 
     # ---------- per student ----------

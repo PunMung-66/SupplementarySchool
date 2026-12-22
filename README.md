@@ -203,7 +203,12 @@ Run `alembic upgrade head` (migration 0009, keeps all old data).
 - **Add payment** starts blank and must be more than 0. Clicking a student's name in Payments opens the student page.
 - **Students** list is paginated (20 a page, search and status filter across all pages).
 - **Check-in revenue:** a student search box, plus Today / Yesterday ranges.
-- **Dashboard:** the money card is gone (see Reports); "Courses running low / used up / expired" loads when you press Check.
+- **Dashboard** (top to bottom): status cards → check-ins still to sort out (course not chosen, pay-per-visit price
+  missing) → calendar with Manual check-in (uses the picked date) → that day's check-ins with used / amount / paid,
+  editable and deletable → outstanding → "Courses left per student" (used up / expired / low first, search).
+- **Payments can be edited or deleted** (staff and owner) from Payments and the student page. Only the saved values are
+  kept; there is no edit history. Unticking "Paid" deletes that per-visit payment.
+- **First name is optional** (the nickname is enough). Edit in the Students list opens the student page.
 
 ## Deploy on the home server with Tailscale
 

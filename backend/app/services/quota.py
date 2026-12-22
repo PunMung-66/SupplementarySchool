@@ -131,6 +131,26 @@ class QuotaService:
             out.append(o)
         return sorted(out, key=lambda o: (o.status != "used_up", o.remaining))
 
+    def remaining(self, now: datetime, q: str | None = None) -> list[EnrollmentOut]:
+        """What each active student has left, per course: used up / expired / low first, then by what is left.
+        A used-up or expired course is left out once the student has a newer one of the same course."""
+        from .search import matches
+        out = [o for o in self.describe(self.enrollments.all(), now) if not o.is_archived]
+        students = self.students.by_ids({o.student_id for o in out})
+        live = {(o.student_id, o.course_id) for o in out if o.status in ("active", "low")}
+        rank = {"used_up": 0, "expired": 1, "low": 2, "active": 3}
+        rows = []
+        for o in out:
+            st = students.get(o.student_id)
+            if st is None or st.status != "active":
+                continue
+            if o.status in ("used_up", "expired") and (o.student_id, o.course_id) in live:
+                continue
+            if not matches(q, o.student_nickname, o.student_code, st.first_name, st.last_name, o.course_name):
+                continue
+            rows.append(o)
+        return sorted(rows, key=lambda o: (rank[o.status], o.remaining, o.student_nickname or ""))
+
     def ledger(self, enrollment_id: int) -> list[LedgerOut]:
         self.get(enrollment_id)
         balance = ZERO

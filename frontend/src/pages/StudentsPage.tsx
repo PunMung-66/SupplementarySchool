@@ -102,7 +102,7 @@ export default function StudentsPage() {
                   <Td>{s.active_card ? <StatusDot tone="success" label="มีบัตร" showLabel /> : <StatusDot tone="warning" label="ยังไม่มี" showLabel />}</Td>
                   <Td className="whitespace-nowrap text-right">
                     <Button size="sm" variant="ghost" onClick={() => setCardFor(s)}><IdCard className="h-4 w-4" />Card</Button>
-                    <Button size="sm" variant="ghost" onClick={() => setEditing(s)}><Pencil className="h-4 w-4" />Edit</Button>
+                    <Button size="sm" variant="ghost" asChild><Link to={`/students/${s.id}`}><Pencil className="h-4 w-4" />Edit</Link></Button>
                   </Td>
                 </tr>
               ))}
@@ -154,7 +154,7 @@ export function StudentFormDialog({ student, onClose, onSaved }: { student: Stud
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    const missing = checkRequired(form, { nickname: "ชื่อเล่น", first_name: "ชื่อจริง" });
+    const missing = checkRequired(form, { nickname: "ชื่อเล่น" });
     picked.forEach((p, i) => { if (!p.course_id) missing[`c${i}`] = "กรุณาเลือกคอร์ส หรือกด ✕ เพื่อเอาออก"; });
     setErrs(missing);
     if (Object.keys(missing).length) return;
@@ -194,7 +194,7 @@ export function StudentFormDialog({ student, onClose, onSaved }: { student: Stud
           <Field label="Nickname" required error={errs.nickname} className="sm:col-start-1">
             <Input value={form.nickname} onChange={set("nickname")} aria-invalid={!!errs.nickname} />
           </Field>
-          <Field label="First name" required error={errs.first_name}>
+          <Field label="First name" error={errs.first_name}>
             <Input value={form.first_name} onChange={set("first_name")} aria-invalid={!!errs.first_name} />
           </Field>
           <Field label="Last name"><Input value={form.last_name} onChange={set("last_name")} /></Field>

@@ -8,6 +8,7 @@ import {
 import { fmtDateOf, fmtThaiDate, todayBkk } from "@/lib/time";
 import { useFeedback } from "@/components/feedback";
 import { SearchBox } from "@/components/SearchBox";
+import { PaymentActions } from "@/components/PaymentActions";
 import { StatusDot } from "@/components/StatusDot";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -222,7 +223,7 @@ function ChargeCard({ title, state, price, paid, outstanding, extra, payments, p
       )}
       {payments && payments.length > 0 && (
         <table className="mt-2 w-full text-sm">
-          <thead><tr className="text-left text-xs text-muted-foreground"><th className="py-1 font-medium">Paid on</th><th className="font-medium">Amount</th><th className="font-medium">Method</th><th className="font-medium">Note</th><th className="font-medium">Received by</th></tr></thead>
+          <thead><tr className="text-left text-xs text-muted-foreground"><th className="py-1 font-medium">Paid on</th><th className="font-medium">Amount</th><th className="font-medium">Method</th><th className="font-medium">Note</th><th className="font-medium">Received by</th><th></th></tr></thead>
           <tbody>
             {payments.map((p) => (
               <tr key={p.id} className={cn("border-t border-border", p.voided_at && "text-muted-foreground line-through")}>
@@ -231,6 +232,7 @@ function ChargeCard({ title, state, price, paid, outstanding, extra, payments, p
                 <td>{p.method ? PAY_METHOD[p.method] : "-"}</td>
                 <td className="text-xs">{p.note}</td>
                 <td className="text-xs">{p.received_by_name}</td>
+                <td className="text-right"><PaymentActions p={p} onChanged={onSaved} /></td>
               </tr>
             ))}
           </tbody>

@@ -3,8 +3,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query
 
-from ..deps import DashboardServiceDep, NowDep, StaffDep
-from ..schemas import CourseBoardRow, DayDetailOut, MonthSummaryOut, StudentMonthOut
+from ..deps import DashboardServiceDep, NowDep, ReportServiceDep, StaffDep
+from ..schemas import CheckinRow, CourseBoardRow, DayDetailOut, MonthSummaryOut, StudentMonthOut
 from ..timeutil import local_date
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
@@ -25,6 +25,12 @@ def day_detail(day: date, _: StaffDep, svc: DashboardServiceDep, now: NowDep, q:
     """Counts for the day, and its records (filtered by `q`: name, code, course, teacher, note;
     course_id: 0 = pay-per-visit, -1 = course not chosen yet)."""
     return svc.day(day, now, q, course_id)
+
+
+@router.get("/day-revenue", response_model=list[CheckinRow])
+def day_revenue(day: date, _: StaffDep, svc: ReportServiceDep):
+    """Money side of a day's check-ins (used, amount, paid or not), shown in the Dashboard's day table."""
+    return svc.checkins(day, day).rows
 
 
 @router.get("/courses", response_model=list[CourseBoardRow])

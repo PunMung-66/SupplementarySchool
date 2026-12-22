@@ -16,9 +16,9 @@ def test_student_code_continues_after_gap(client, session, make_student):
     assert make_student()["student_code"] == "KM-0042"
 
 
-def test_create_requires_nickname_and_first_name(client):
+def test_create_requires_nickname_only(client):
     assert client.post("/api/students", json={"nickname": "", "first_name": "a"}).status_code == 422
-    assert client.post("/api/students", json={"nickname": "a"}).status_code == 422
+    assert client.post("/api/students", json={"nickname": "a"}).status_code == 201  # first name may be blank
 
 
 def test_search_and_update(client, make_student):

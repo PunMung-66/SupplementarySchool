@@ -65,7 +65,7 @@ def test_per_visit_paid_tick_partial_payments_and_untick(client, clock, make_stu
     # can't delete a check-in that has money on it; untick first
     assert client.delete(f"/api/attendance/{rec['id']}").status_code == 422
     d = client.put(f"/api/attendance/{rec['id']}/paid", json={"paid": False}).json()
-    assert d["charge"]["state"] == "unpaid" and all(p["voided_at"] for p in d["payments"])
+    assert d["charge"]["state"] == "unpaid" and d["payments"] == []  # deleted, no history kept
     assert client.delete(f"/api/attendance/{rec['id']}").status_code in (200, 204)
 
 
@@ -83,3 +83,42 @@ def test_students_pagination(client, make_student):
     assert len(p2["items"]) == 5 and p2["items"][0]["student_code"] > p1["items"][-1]["student_code"]
     found = client.get("/api/students/page", params={"q": "น้อง24"}).json()  # search covers every page
     assert found["total"] == 1 and found["items"][0]["nickname"] == "น้อง24"
+
+
+def test_staff_edit_and_delete_payments_without_history(app, client, make_user, make_student, make_course, sell):
+    from fastapi.testclient import TestClient
+    make_user("staff1", "staff")
+    staff = TestClient(app)
+    staff.post("/api/auth/login", json={"username": "staff1", "password": "secret123"})
+    e = sell(make_student()["id"], make_course(price=1000)["id"], paid_now=0)
+    pay = staff.post(f"/api/enrollments/{e['id']}/payments", json={"amount": 300, "method": "cash"}).json()
+    r = staff.put(f"/api/payments/{pay['id']}", json={"amount": 400, "method": "transfer", "paid_at": "2026-12-20T10:00", "note": "แก้"})
+    assert r.status_code == 200 and (r.json()["amount"], r.json()["method"], r.json()["note"]) == (400, "transfer", "แก้")
+    assert staff.put(f"/api/payments/{pay['id']}", json={"amount": 1001}).status_code == 422  # more than the price
+    assert staff.put(f"/api/payments/{pay['id']}", json={"amount": 0}).status_code == 422
+    cov = client.get(f"/api/enrollments/{e['id']}/coverage").json()
+    assert [p["amount"] for p in cov["payments"]] == [400]
+    assert staff.delete(f"/api/payments/{pay['id']}").status_code == 204
+    assert client.get(f"/api/enrollments/{e['id']}/coverage").json()["payments"] == []
+    assert staff.delete(f"/api/payments/{pay['id']}").status_code == 404
+
+
+def test_first_name_is_optional(client):
+    r = client.post("/api/students", json={"nickname": "โอ๊ต"})
+    assert r.status_code == 201 and r.json()["first_name"] == ""
+
+
+def test_remaining_per_student_and_day_revenue(client, clock, make_student, make_course, sell):
+    c = make_course(name="คณิต", unit="session", amount=2, price=1000)
+    a, b = make_student(nickname="เอ"), make_student(nickname="บี")
+    clock.set(2026, 12, 1, 3, 0)
+    ea, eb = sell(a["id"], c["id"]), sell(b["id"], c["id"])
+    clock.set(2026, 12, 21, 12, 0)
+    client.post("/api/attendance", json={"student_id": a["id"], "attend_date": "2026-12-21", "enrollment_id": ea["id"],
+                                         "check_in_at": "2026-12-21T16:00", "check_out_at": "2026-12-21T17:00"})
+    rows = client.get("/api/enrollments/remaining").json()
+    assert [(r["student_nickname"], r["remaining"]) for r in rows] == [("เอ", 1), ("บี", 2)]  # lowest first
+    assert [r["student_nickname"] for r in client.get("/api/enrollments/remaining", params={"q": "บี"}).json()] == ["บี"]
+    day = client.get("/api/dashboard/day-revenue", params={"day": "2026-12-21"}).json()
+    assert [(r["nickname"], r["amount"]) for r in day] == [("เอ", 500)]
+    assert eb["id"]

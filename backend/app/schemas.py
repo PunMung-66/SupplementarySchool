@@ -57,7 +57,7 @@ class UserUpdate(BaseModel):
 # ---------- students ----------
 class StudentBase(BaseModel):
     nickname: str = Field(min_length=1, max_length=64)
-    first_name: str = Field(min_length=1, max_length=128)
+    first_name: str = Field(default="", max_length=128)  # optional: the nickname is enough
     last_name: str | None = None
     grade: str | None = None
     school: str | None = None
@@ -78,7 +78,7 @@ class StudentCreate(StudentBase):
 
 class StudentUpdate(BaseModel):
     nickname: str | None = Field(default=None, min_length=1, max_length=64)
-    first_name: str | None = Field(default=None, min_length=1, max_length=128)
+    first_name: str | None = Field(default=None, max_length=128)
     last_name: str | None = None
     grade: str | None = None
     school: str | None = None

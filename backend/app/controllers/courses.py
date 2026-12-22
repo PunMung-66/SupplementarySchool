@@ -45,6 +45,12 @@ def package_alerts(_: StaffDep, svc: QuotaServiceDep, now: NowDep):
     return svc.alerts(now)
 
 
+@router.get("/enrollments/remaining", response_model=list[EnrollmentOut])
+def remaining(_: StaffDep, svc: QuotaServiceDep, now: NowDep, q: str | None = None):
+    """Dashboard: what each active student has left, per course (lowest first)."""
+    return svc.remaining(now, q)
+
+
 @router.get("/enrollments/{enrollment_id}", response_model=EnrollmentOut)
 def get_package(enrollment_id: int, _: StaffDep, svc: QuotaServiceDep, now: NowDep):
     return svc.describe([svc.get(enrollment_id)], now)[0]
