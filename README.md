@@ -164,6 +164,29 @@ Close that window (or `Remove-Item Env:APP_DATABASE_URL`) to go back to the real
 
 - LINE notifications are not done yet: they need a LINE Official Account and channel token.
 
+## Phase 7: check-in drives courses and pay / เช็คชื่อเป็นตัวตัดคอร์สและคิดค่าสอน
+
+Run `alembic upgrade head` (migration 0008, keeps all old data).
+
+- **Check-in first, course on the spot or later.** A scan / check-in by ID is always recorded. On the result card (and on the Dashboard)
+  each check-in has a course picker + "Pay per visit (รายครั้ง)". No usable course → pay-per-visit is ticked; one → it is picked;
+  several → left unassigned. Ticking pay-per-visit disables the course picker, deducts nothing, and sets a fee
+  (Settings → rate per hour × hours, default 250 ฿/hr, editable per visit).
+- **Dashboard:** unassigned check-ins are yellow with "ยังไม่ระบุคอร์ส" and an inline picker; assigned ones are green.
+  "Unassigned only" filter, a count badge in the menu and header, a course board and a course filter.
+- **Quota** is deducted only while a course is assigned; changing the course or switching to pay-per-visit moves it with
+  compensating ledger rows (the ledger stays append-only).
+- **Teacher pay** comes from check-ins: hourly teachers get billable hours × rate *per student*, per-session teachers get
+  the rate per check-in. Teacher of a check-in = picked by staff, else the student's course teacher, else the course's usual teacher.
+  Past monthly totals now follow this rule.
+- **Schedule** is only a weekly board (teacher, room, day, time); per-date sessions are gone from the app (old rows kept).
+- **Delete** teachers / courses / rooms / classes / a student's course: deleted if never used, otherwise archived
+  (hidden from lists and pickers, history keeps the name).
+- **Courses** default to hours and have a usual teacher; a student's course can be edited (price, last valid day, teacher, note).
+- **Logo** upload / delete in Settings (PNG/JPG/SVG ≤ 2 MB, stored in `APP_DATA_DIR`); without one the school name is shown.
+  SVG logos are not drawn on the PNG card.
+- **Dates** are DD/MM/YYYY with the Buddhist year (21/12/2569) everywhere, Excel included; times are 24h.
+
 ## Deploy on the home server with Tailscale
 
 ```bash
