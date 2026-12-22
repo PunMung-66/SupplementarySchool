@@ -1,4 +1,4 @@
-# ระบบเช็คชื่อ รร.สอนพิเศษครูหมวย · KM Attendance (Phase 1–6)
+# ระบบเช็คชื่อ รร.สอนพิเศษครูหมวย · KM Attendance
 
 ระบบสำหรับเจ้าหน้าที่ (staff/admin) ของโรงเรียนกวดวิชา: จัดการนักเรียน, ออก/พิมพ์บัตรนักเรียนที่มี QR,
 สแกนเช็คชื่อเข้า-ออกด้วยกล้อง หรือพิมพ์รหัส/ชื่อนักเรียน, เช็คชื่อแบบแมนนวล, แก้ไข/ลบการเช็คชื่อ, แดชบอร์ดปฏิทิน, ตารางเรียน, ผ่อนชำระ และรายงานรายได้แบบตาราง
@@ -46,40 +46,190 @@ FastAPI dependencies (`app/deps.py`), so they can be unit-tested with real or fa
 
 See `app/models.py`. All links are real foreign keys (migrations 0003/0004 rebuild the SQLite tables with `batch_alter_table`; existing rows are kept, see `test_upgrade_preserves_existing_rows`).
 
-## Setup on Windows (dev)
+## Setup / การติดตั้ง
 
-Requirements: Python 3.12+ (`py`), Node.js LTS.
+There are two ways to run the system:
+
+| | For | What runs |
+|---|---|---|
+| **A. Local dev (Windows)** | developing, trying things on a laptop | Python venv + Vite dev server (two terminals) |
+| **B. Docker** | the school's server (home server / mini PC) | one container: API + built website on port 8000 |
+
+### A. Local development on Windows / เครื่องพัฒนา
+
+Requirements: **Python 3.12+** and **Node.js 22+** (LTS). ต้องมี Python และ Node.js ก่อน
+
+**1. Backend (terminal 1)**
 
 ```powershell
 cd backend
 py -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
-copy .env.example .env        # then edit APP_SECRET_KEY (long random string)
+copy .env.example .env
+```
+
+Open `backend\.env` and set `APP_SECRET_KEY` to a long random string (แก้ `APP_SECRET_KEY` เป็นข้อความสุ่มยาวๆ). One way to make one:
+
+```powershell
+.venv\Scripts\python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+Create the database and the first admin. The command asks for a password. สร้างฐานข้อมูลและบัญชีเจ้าของ (ระบบจะถามรหัสผ่าน):
+
+```powershell
 .venv\Scripts\alembic upgrade head
 .venv\Scripts\python -m app.cli create-admin --username admin --name "ครูหมวย"
-.venv\Scripts\uvicorn app.main:app --reload --port 8000
 ```
+
+Start the API on port 8001 (the Vite dev server forwards `/api` there):
+
+```powershell
+.venv\Scripts\uvicorn app.main:app --reload --port 8001
+```
+
+**2. Frontend (terminal 2)**
 
 ```powershell
 cd frontend
 npm install
-npm run dev          # http://localhost:5173  (proxies /api to :8000)
+npm run dev
 ```
 
-The webcam works on `http://localhost` or HTTPS only.
+Open http://localhost:5173. The webcam only works on `http://localhost` or HTTPS (กล้องใช้ได้เฉพาะ localhost หรือ HTTPS).
 
-## Tests
+**Demo data (optional) / ข้อมูลทดลอง** goes in its own database file, so it never mixes with real data:
 
 ```powershell
 cd backend
-.venv\Scripts\python -m pytest
+$env:APP_DATABASE_URL="sqlite:///./data/demo.db"
+.venv\Scripts\alembic upgrade head
+.venv\Scripts\python -m app.cli create-admin --username admin --name "ครูหมวย"
+.venv\Scripts\python -m app.cli seed-demo --full
+.venv\Scripts\uvicorn app.main:app --reload --port 8001
+```
+
+Close that terminal (or `Remove-Item Env:APP_DATABASE_URL`) to go back to the real `data\app.db`.
+
+### B. Production with Docker / ใช้งานจริงด้วย Docker
+
+Requirements: Docker with Compose (Docker Desktop on Windows/macOS, Docker Engine on Linux).
+
+```bash
+cp backend/.env.example backend/.env      # set APP_SECRET_KEY, APP_SCHOOL_NAME
+docker compose up -d --build              # build the image and start it in the background
+docker compose exec app python -m app.cli create-admin --username admin --name "ครูหมวย"
+```
+
+The site is now on http://localhost:8000 (only on this machine). What the container does:
+- builds the React app, then serves it and the API from one Python process on port 8000;
+- runs `alembic upgrade head` every time it starts, so a new version upgrades the database by itself;
+- keeps everything that changes in the `km-data` volume (`/app/backend/data`): `app.db`, student photos and the uploaded logo;
+- has Thai fonts (Garuda, Noto Sans Thai) and `libraqm` so the PNG/PDF cards render Thai correctly;
+- runs as a normal user (uid 1000), not root, and reports its health from `/api/health` (`docker ps` shows `healthy`).
+
+Useful commands / คำสั่งที่ใช้บ่อย:
+
+```bash
+docker compose logs -f app                # see the log
+docker compose restart app
+docker compose down                       # stop (the data volume stays)
+docker compose exec app python -m app.cli forgotten-checkouts
+```
+
+#### HTTPS with Tailscale (needed for the webcam) / เปิด HTTPS ด้วย Tailscale
+
+The webcam needs HTTPS on any address other than localhost. On the server:
+
+```bash
+sudo tailscale serve --bg 8000            # https://<machine>.<tailnet>.ts.net
+```
+
+Every device on your tailnet (the front-desk tablet, the owner's phone) can then open that address. Keep
+`APP_COOKIE_SECURE=true` (the compose file's default). Set `APP_COOKIE_SECURE=false` only if you open the
+site over plain `http://` on a local network.
+
+#### Update to a new version / อัปเดตเวอร์ชันใหม่
+
+```bash
+git pull
+docker compose up -d --build              # migrations run on start; data is kept
+```
+
+#### Backup and restore / สำรองและกู้ข้อมูล
+
+Back up while the system runs, with SQLite's online backup (safe even during check-ins):
+
+```bash
+docker compose exec app python -c "import sqlite3; sqlite3.connect('data/app.db').backup(sqlite3.connect('data/backup.db'))"
+docker compose cp app:/app/backend/data/backup.db ./backup-$(date +%F).db
+docker compose cp app:/app/backend/data/photos ./photos-backup     # student photos (and the logo is in data/)
+```
+
+Nightly on Linux, keeping 30 days (`crontab -e`):
+
+```bash
+30 2 * * * cd /srv/km && docker compose exec -T app python -c "import sqlite3; sqlite3.connect('data/app.db').backup(sqlite3.connect('data/backup.db'))" && docker compose cp app:/app/backend/data/backup.db /srv/km/backups/app-$(date +\%F).db && find /srv/km/backups -name 'app-*.db' -mtime +30 -delete
+```
+
+Restore: stop the app, copy the backup in as `app.db`, start again.
+
+```bash
+docker compose stop app
+docker compose cp ./backup-2026-12-22.db app:/app/backend/data/app.db
+docker compose start app
+```
+
+**Move the current Windows data into Docker / ย้ายข้อมูลเดิมเข้า Docker:** `docker compose up -d`, then
+`docker compose stop app`, `docker compose cp backend/data/app.db app:/app/backend/data/app.db` (and
+`backend/data/photos`, `backend/data/logo.png` if you have them), then `docker compose start app`.
+
+Keep the data in the Docker volume (or a folder on a Linux server). Do not bind-mount a Windows folder for
+the database: SQLite's locking does not work through it and the app crashes.
+
+### Settings (`backend/.env`) / ค่าตั้งระบบ
+
+| Variable | Default | What it does |
+|---|---|---|
+| `APP_SECRET_KEY` | dev value | Signs login tokens. **Must** be a long random string in production. |
+| `APP_DATABASE_URL` | `sqlite:///./data/app.db` | Database. Docker fixes it to `/app/backend/data/app.db`. |
+| `APP_DATA_DIR` | `./data` | Photos, the uploaded logo, SQLite files. Docker: `/app/backend/data`. |
+| `APP_SCHOOL_NAME` | `รร.สอนพิเศษครูหมวย` | Name on the site and on the cards. |
+| `APP_STUDENT_CODE_PREFIX` | `KM-` | Student codes: KM-0001, KM-0002, ... |
+| `APP_TIMEZONE` | `Asia/Bangkok` | Business dates and display. |
+| `APP_DUPLICATE_SCAN_SECONDS` | `60` | A second scan within this time is ignored. |
+| `APP_JWT_EXPIRE_MINUTES` | `720` | How long a login lasts (12 h). |
+| `APP_COOKIE_SECURE` | `false` (`true` in compose) | `true` when the site is served over HTTPS. |
+| `APP_CARD_FONT_PATH`, `APP_CARD_FONT_BOLD_PATH` | auto | A `.ttf` with Thai + Latin for the PNG/PDF cards. |
+| `APP_CARD_LOGO_PATH` | – | A fixed logo file. Normally the owner uploads the logo in Settings. |
+
+## Tests / การทดสอบ
+
+```powershell
+cd backend
+.venv\Scripts\python -m pytest            # API, services, migrations (fresh temp database per test)
 ```
 
 ```powershell
 cd frontend
-npm test
-npm run build
+npm test                                  # vitest
+npm run build                             # type check + production build
 ```
+
+```bash
+docker build -t km-attendance .           # the same image CI builds
+```
+
+## CI/CD (GitHub Actions)
+
+`.github/workflows/ci.yml` runs on every push to `main`/`master`, on pull requests, and by hand:
+
+1. **backend**: Python 3.13, `pip install`, `pytest`
+2. **frontend**: Node 24, `npm ci`, `npm test`, `npm run build`
+3. **docker** (after both pass): builds the image, starts it and checks `/api/health`.
+   A tag such as `v1.0.0` also pushes the image to `ghcr.io/<owner>/<repo>` using the built-in `GITHUB_TOKEN`
+   (no extra secrets). The server can then use that image instead of building it.
+
+The workflow starts once the repository is on GitHub (`git remote add origin ...` and push).
 
 ## How it works / กติกาหลัก
 - **Scan:** first scan of the day = check-in (`present`/`qr`). Next scan = check-out, `billable_hours` = duration rounded to the nearest 0.5 h (1h14m → 1.0, 1h15m → 1.5). More scans → "สแกนออกไปแล้ว". Scans within `APP_DUPLICATE_SCAN_SECONDS` (default 60) of the last one are ignored as duplicates. The day is the Bangkok date (a scan at 23:30 UTC counts on the next Bangkok day).
@@ -225,25 +375,19 @@ Run `alembic upgrade head` (migration 0010, keeps all old data).
 - **Dashboard**: all check-ins of the month under the calendar (search, a day filter, 20 a page, edit / delete in place);
   clicking a calendar day opens that day in a window. "Courses left per student" is paginated. A reload button.
 
-## Deploy on the home server with Tailscale
+## Deploy without Docker (Linux service)
+
+The Docker way above is recommended. Without Docker:
 
 ```bash
 cd frontend && npm ci && npm run build        # FastAPI serves frontend/dist on the same port
 cd ../backend && .venv/bin/alembic upgrade head
 APP_COOKIE_SECURE=true .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
-sudo tailscale serve --bg 8000                # https://<machine>.<tailnet>.ts.net  (HTTPS needed for the webcam)
+sudo tailscale serve --bg 8000
 ```
 
-Run uvicorn as a service (systemd on Linux, NSSM / Task Scheduler on Windows).
-On Linux install `libraqm0` (`sudo apt install libraqm0 fonts-noto-core`) so the server-side PNG/PDF cards render Thai tone marks correctly.
-
-### Nightly backup (SQLite online backup)
-
-```bash
-# crontab -e   (02:30 every night, keep 30 days)
-30 2 * * * sqlite3 /srv/km/backend/data/app.db ".backup '/srv/km/backups/app-$(date +\%F).db'" && find /srv/km/backups -name 'app-*.db' -mtime +30 -delete
-```
-Also back up `backend/data/photos/`.
+Run uvicorn as a service (systemd). Install `libraqm0 fonts-tlwg-garuda-ttf fonts-noto-core` so the PNG/PDF cards
+render Thai and Latin text correctly.
 
 ## Decisions & notes
 - Auth: JWT (12 h) in an httpOnly cookie so `<img>` photo/QR URLs work; Bearer header also accepted (tests/CLI). Teachers get 403 in phase 1.

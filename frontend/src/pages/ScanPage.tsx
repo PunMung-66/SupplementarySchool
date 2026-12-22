@@ -36,6 +36,9 @@ export default function ScanPage() {
   const [shown, setShown] = useState<Shown | null>(null);
   const [cameraOn, setCameraOn] = useState(false);
   const [cameraError, setCameraError] = useState("");
+  // mirror the preview like a mirror (move left -> moves left on screen); only the picture is flipped, QR decoding uses the real frame
+  const [mirror, setMirror] = useState(() => localStorage.getItem("km:scan-mirror") !== "0");
+  useEffect(() => { localStorage.setItem("km:scan-mirror", mirror ? "1" : "0"); }, [mirror]);
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const lastRef = useRef<{ token: string; at: number }>({ token: "", at: 0 });
   const busyRef = useRef(false);
@@ -101,7 +104,7 @@ export default function ScanPage() {
     <div className="grid gap-4 xl:grid-cols-[1fr_1.1fr]">
       <div className="space-y-3">
         <div className="relative overflow-hidden rounded-xl border border-border bg-black">
-          <div id="qr-reader" className="aspect-[4/3] w-full [&_video]:!h-full [&_video]:!w-full [&_video]:object-cover" />
+          <div id="qr-reader" className={cn("aspect-[4/3] w-full [&_video]:!h-full [&_video]:!w-full [&_video]:object-cover", mirror && "[&_video]:-scale-x-100")} />
           {!cameraOn && (
             <div className="absolute inset-0 flex items-center justify-center text-slate-400">
               Camera off
@@ -114,6 +117,9 @@ export default function ScanPage() {
           ) : (
             <Button onClick={startCamera}><Camera className="h-4 w-4" />Start camera</Button>
           )}
+          <label className="flex items-center gap-1.5 text-sm text-muted-foreground" title="กลับซ้ายขวาเหมือนส่องกระจก (สแกน QR ได้เหมือนเดิม)">
+            <input type="checkbox" checked={mirror} onChange={(e) => setMirror(e.target.checked)} />Mirror
+          </label>
         </div>
         {cameraError && <p className="text-sm text-destructive">{cameraError}</p>}
         <StudentCheckin onPick={(id) => void send({ student_id: id })} />

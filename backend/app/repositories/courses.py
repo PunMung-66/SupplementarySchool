@@ -1,3 +1,5 @@
+from __future__ import annotations  # "list[...]" below must not resolve to the method named list (Python < 3.14)
+
 from sqlmodel import col, select
 
 from ..models import Course

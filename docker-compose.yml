@@ -1,0 +1,22 @@
+# Home server: docker compose up -d --build   ->  http://localhost:8000
+# HTTPS for the webcam: sudo tailscale serve --bg 8000
+services:
+  app:
+    build: .
+    image: km-attendance:latest
+    container_name: km-attendance
+    restart: unless-stopped
+    env_file: backend/.env          # APP_SECRET_KEY, APP_SCHOOL_NAME, ... (copy backend/.env.example)
+    environment:                    # fixed inside the container, whatever .env says
+      APP_DATA_DIR: /app/backend/data
+      APP_DATABASE_URL: sqlite:////app/backend/data/app.db
+      APP_COOKIE_SECURE: ${APP_COOKIE_SECURE:-true}   # true behind tailscale serve (HTTPS); false for plain http://
+    ports:
+      - "127.0.0.1:8000:8000"       # only this machine; tailscale serve publishes it to the tailnet
+    volumes:
+      # app.db, photos/, logo. A named volume is safe everywhere; on a Linux server you may use a folder
+      # instead (- ./data:/app/backend/data, owned by uid 1000). Not a Windows folder: SQLite breaks there.
+      - km-data:/app/backend/data
+
+volumes:
+  km-data:

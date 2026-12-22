@@ -28,19 +28,21 @@ ACCENT = (236, 72, 153)
 _REGULAR_CANDIDATES = [
     "C:/Windows/Fonts/LeelawUI.ttf",
     "C:/Windows/Fonts/tahoma.ttf",
+    # Linux: Garuda first - it has Thai AND Latin (Noto Sans Thai has no A-Z / 0-9, so "KM-0001" would be boxes)
+    "/usr/share/fonts/truetype/tlwg/Garuda.ttf",
     "/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf",
     "/usr/share/fonts/opentype/noto/NotoSansThai-Regular.ttf",
     "/usr/share/fonts/noto/NotoSansThai-Regular.ttf",
-    "/usr/share/fonts/truetype/tlwg/Garuda.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
 ]
 _BOLD_CANDIDATES = [
     "C:/Windows/Fonts/LeelaUIb.ttf",
     "C:/Windows/Fonts/tahomabd.ttf",
+    # Linux: Garuda first - it has Thai AND Latin (Noto Sans Thai has no A-Z / 0-9, so "KM-0001" would be boxes)
+    "/usr/share/fonts/truetype/tlwg/Garuda-Bold.ttf",
     "/usr/share/fonts/truetype/noto/NotoSansThai-Bold.ttf",
     "/usr/share/fonts/opentype/noto/NotoSansThai-Bold.ttf",
     "/usr/share/fonts/noto/NotoSansThai-Bold.ttf",
-    "/usr/share/fonts/truetype/tlwg/Garuda-Bold.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
 ]
 

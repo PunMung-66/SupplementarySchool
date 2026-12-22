@@ -1,3 +1,5 @@
+from __future__ import annotations  # "list[...]" below must not resolve to the method named list (Python < 3.14)
+
 from datetime import date
 
 from sqlmodel import col, or_, select
