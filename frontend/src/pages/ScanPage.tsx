@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Html5Qrcode } from "html5-qrcode";
-import { Camera, CameraOff, LogIn, Search } from "lucide-react";
+import { Camera, CameraOff, LogIn, RefreshCw, Search } from "lucide-react";
+import { cameraName, isBackCamera, listCameras, streamCameraId, type CameraInfo } from "@/lib/camera";
+import { Select } from "@/components/ui/input";
 import { api, type Attendance, type ScanResult, type Student } from "@/lib/api";
 import { useTeachers } from "@/lib/useTeachers";
 import { notifyAttendanceChanged } from "@/lib/unassigned";
@@ -39,6 +41,9 @@ export default function ScanPage() {
   // mirror the preview like a mirror (move left -> moves left on screen); only the picture is flipped, QR decoding uses the real frame
   const [mirror, setMirror] = useState(() => localStorage.getItem("km:scan-mirror") !== "0");
   useEffect(() => { localStorage.setItem("km:scan-mirror", mirror ? "1" : "0"); }, [mirror]);
+  // which camera scans (front / back on a tablet, or another webcam): remembered on this device
+  const [cameras, setCameras] = useState<CameraInfo[]>([]);
+  const [camId, setCamId] = useState(() => localStorage.getItem("km:scan-camera") ?? "");
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const lastRef = useRef<{ token: string; at: number }>({ token: "", at: 0 });
   const busyRef = useRef(false);
@@ -77,13 +82,33 @@ export default function ScanPage() {
     void send({ qr_token: token });
   }, [send]);
 
-  const startCamera = useCallback(async () => {
+  const startCamera = useCallback(async (id?: string) => {
     setCameraError("");
+    const want = id ?? localStorage.getItem("km:scan-camera") ?? "";
     try {
+      const old = scannerRef.current;
+      if (old?.isScanning) await old.stop().catch(() => {});
       const scanner = new Html5Qrcode("qr-reader", { verbose: false });
       scannerRef.current = scanner;
-      await scanner.start({ facingMode: "user" }, { fps: 10, qrbox: { width: 260, height: 260 } }, (text) => submit(text), () => {});
+      const config = { fps: 10, qrbox: { width: 260, height: 260 } };
+      try {
+        await scanner.start(want || { facingMode: "user" }, config, (text) => submit(text), () => {});
+      } catch (e) {
+        if (!want) throw e;
+        await scanner.start({ facingMode: "user" }, config, (text) => submit(text), () => {});  // the saved camera is gone
+      }
       setCameraOn(true);
+      const video = document.querySelector<HTMLVideoElement>("#qr-reader video");
+      const now = streamCameraId(video?.srcObject as MediaStream | null) ?? want;
+      const list = await listCameras().catch(() => []);
+      setCameras(list);
+      setCamId(now);
+      if (id !== undefined) {
+        // switched camera: front camera mirrored, back camera not (the Mirror box can still change it)
+        const cam = list.find((c) => c.id === now);
+        if (cam) setMirror(!isBackCamera(cam.label));
+        localStorage.setItem("km:scan-camera", now);
+      }
     } catch (e) {
       setCameraError(`Camera error: ${(e as Error)?.message ?? e} (ต้องเปิดผ่าน https หรือ localhost)`);
       setCameraOn(false);
@@ -98,6 +123,8 @@ export default function ScanPage() {
   }, []);
 
   useEffect(() => () => { void stopCamera(); }, [stopCamera]);
+  // cameras already allowed on this device: offer the picker before the camera is started
+  useEffect(() => { listCameras().then((l) => { if (l.length > 1) setCameras(l); }).catch(() => {}); }, []);
 
 
   return (
@@ -115,7 +142,18 @@ export default function ScanPage() {
           {cameraOn ? (
             <Button variant="outline" onClick={stopCamera}><CameraOff className="h-4 w-4" />Stop camera</Button>
           ) : (
-            <Button onClick={startCamera}><Camera className="h-4 w-4" />Start camera</Button>
+            <Button onClick={() => void startCamera()}><Camera className="h-4 w-4" />Start camera</Button>
+          )}
+          {cameras.length > 1 && (
+            <>
+              <Select aria-label="Camera" className="w-auto max-w-56" value={camId} onChange={(e) => void startCamera(e.target.value)}>
+                {cameras.map((c) => <option key={c.id} value={c.id}>{cameraName(c)}</option>)}
+              </Select>
+              <Button variant="outline" title="สลับกล้อง (หน้า ↔ หลัง)"
+                onClick={() => void startCamera(cameras[(cameras.findIndex((c) => c.id === camId) + 1) % cameras.length].id)}>
+                <RefreshCw className="h-4 w-4" />Switch camera
+              </Button>
+            </>
           )}
           <label className="flex items-center gap-1.5 text-sm text-muted-foreground" title="กลับซ้ายขวาเหมือนส่องกระจก (สแกน QR ได้เหมือนเดิม)">
             <input type="checkbox" checked={mirror} onChange={(e) => setMirror(e.target.checked)} />Mirror

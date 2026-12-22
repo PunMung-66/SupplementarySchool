@@ -279,12 +279,12 @@ For a public package still create the file Watchtower reads: `mkdir -p ~/.docker
 ```bash
 sudo mkdir -p /opt/kru-muay && sudo chown $USER /opt/kru-muay && cd /opt/kru-muay
 mkdir -p backups && sudo chown 1000:1000 backups   # the app runs as uid 1000 and writes backups here
-curl -fsSLo docker-compose.yml https://raw.githubusercontent.com/<owner>/<repo>/main/deploy/docker-compose.yml
-curl -fsSLo .env https://raw.githubusercontent.com/<owner>/<repo>/main/backend/.env.example
+curl -fsSLo docker-compose.yml https://raw.githubusercontent.com/<owner>/<repo>/master/deploy/docker-compose.yml
+curl -fsSLo .env https://raw.githubusercontent.com/<owner>/<repo>/master/deploy/.env.example
 ```
 
 (For a private repo copy the two files with `scp` or a USB stick instead: `deploy/docker-compose.yml` and
-`backend/.env.example` → `.env`.) Then edit `.env`:
+`deploy/.env.example` → `.env`.) Then edit `.env`:
 
 ```bash
 KM_IMAGE=ghcr.io/<owner>/<repo>        # lower case
@@ -321,6 +321,99 @@ cd /opt/kru-muay && docker compose pull && docker compose up -d
 sha), then `docker compose up -d`. A fixed tag stops Watchtower from moving it forward; set `KM_TAG=latest`
 again once a fixed release is out. If the new version had already changed the database, restore the
 `pre-update` backup too (see "Backup and restore").
+
+### Example: a real server setup / ตัวอย่างติดตั้งจริงทีละขั้น
+
+ตัวอย่างนี้ใช้ user `pun` บน Ubuntu ที่ลง Docker และ Tailscale แล้ว และเคย `docker login ghcr.io` แล้ว
+ใช้โฟลเดอร์ `/opt/kru-muay` ก็ได้ หรือโฟลเดอร์ธรรมดาใน home เช่น `~/kru-muay` ก็ได้ ทำงานเหมือนกัน
+(ตัวอย่างนี้ใช้ `~/kru-muay` เลยไม่ต้อง sudo ตอนสร้างโฟลเดอร์)
+
+**บน server ต้องมีแค่นี้** สคริปต์ `entrypoint.sh` กับ `km-backup` อยู่ใน image แล้ว ไม่ต้องเอาไป
+
+```
+~/kru-muay/
+├── docker-compose.yml   ← deploy/docker-compose.yml จาก repo
+├── .env                 ← deploy/.env.example แล้วกรอกค่า
+└── backups/             ← โฟลเดอร์ว่าง ไฟล์ backup จะมาอยู่ที่นี่
+```
+
+**1. สร้างโฟลเดอร์** (บน server)
+
+```bash
+mkdir -p ~/kru-muay/backups && cd ~/kru-muay
+sudo chown 1000:1000 backups
+```
+
+ทำไมต้อง `chown 1000:1000`: แอปใน container ไม่ได้รันเป็น root แต่รันเป็น user หมายเลข 1000 (ปลอดภัยกว่า)
+โฟลเดอร์ `backups` เป็นโฟลเดอร์จริงของ server ที่ต่อเข้าไปใน container (bind mount) user 1000 จึงต้องมีสิทธิ์เขียน
+ถ้า user ของคุณบน server เป็น uid 1000 อยู่แล้ว (ดูด้วย `id -u`) คำสั่งนี้ไม่เปลี่ยนอะไร ถ้าไม่ได้ทำ `km-backup` จะแจ้งว่าเขียนไม่ได้
+
+**2. เอาไฟล์ขึ้น server** (บน laptop ในโฟลเดอร์โปรเจกต์ PowerShell)
+
+```powershell
+scp deploy/docker-compose.yml deploy/.env.example pun@<server>:~/kru-muay/
+```
+
+**3. ตั้ง `.env`** (บน server)
+
+```bash
+cd ~/kru-muay
+mv .env.example .env
+openssl rand -hex 32          # ก๊อปผลลัพธ์ไปใส่ APP_SECRET_KEY
+nano .env
+chmod 600 .env
+```
+
+ตัวอย่าง `.env` ที่กรอกแล้ว:
+
+```bash
+KM_IMAGE=ghcr.io/punmung-66/supplementaryschool
+KM_TAG=latest
+APP_SECRET_KEY=3f9c1e7a5b2d4c8e9f0a1b2c3d4e5f60718293a4b5c6d7e8f9012a3b4c5d6e7f   # ใช้ของคุณเอง ห้ามใช้ค่านี้
+APP_COOKIE_SECURE=true
+APP_SCHOOL_NAME=รร.สอนพิเศษครูหมวย
+```
+
+ชื่อ image กับ tag แยกกัน: ที่ GitHub แสดงเป็น `ghcr.io/punmung-66/supplementaryschool:babd9561...` ส่วนหน้า `:`
+คือชื่อ image (`KM_IMAGE` ไม่เปลี่ยนตลอด) ส่วนหลัง `:` คือ tag (`KM_TAG`) แต่ละเวอร์ชันมีหลาย tag ให้เลือก:
+`1.0.0`, `1.0`, commit sha ยาว และ `latest`
+
+**4. เปิดระบบ**
+
+```bash
+docker compose pull
+docker compose up -d
+docker compose ps                     # km-attendance (healthy), km-watchtower Up
+curl -s http://127.0.0.1:8000/api/health    # {"ok":true}
+docker compose exec app python -m app.cli create-admin --username admin --name "ครูหมวย"
+sudo tailscale serve --bg 8000
+tailscale serve status                # https://<เครื่อง>.<tailnet>.ts.net ← เปิดจากแท็บเล็ต/มือถือ
+docker compose exec app km-backup     # ลอง backup แล้ว ls backups/
+```
+
+**5. backup ทุกคืนตี 2 ครึ่ง** (`crontab -e`)
+
+```
+30 2 * * * cd ~/kru-muay && docker compose exec -T app km-backup nightly >/dev/null
+```
+
+**ปล่อยเวอร์ชันใหม่** (บน laptop) แล้วรอ CI ผ่าน server จะอัปเดตเองภายใน 5 นาที (backup ให้ก่อน):
+
+```powershell
+git tag v1.0.1
+git push origin v1.0.1
+```
+
+ไม่อยากรอ: บน server `cd ~/kru-muay && docker compose pull && docker compose up -d`
+
+**ย้อนกลับไปเวอร์ชันก่อน** (บน server): แก้ `.env` เป็น `KM_TAG=1.0.0` แล้ว
+
+```bash
+docker compose up -d
+```
+
+`KM_TAG` ที่เป็นเลขเวอร์ชันจะไม่ถูก Watchtower อัปเดตต่อ แก้ปัญหาเสร็จและออกเวอร์ชันใหม่แล้วค่อยเปลี่ยนกลับเป็น `KM_TAG=latest`
+ถ้าเวอร์ชันใหม่แก้ฐานข้อมูลไปแล้ว ให้กู้ไฟล์ `backups/app-...-pre-update.db` ด้วย (ดู "Backup and restore")
 
 **Other ways (not set up):** a GitHub runner installed on the server (deploys at once, but only safe for a
 private repo), or GitHub-hosted jobs that join the tailnet with `tailscale/github-action` and run
@@ -469,6 +562,34 @@ Run `alembic upgrade head` (migration 0010, keeps all old data).
   History is kept; it just can't be picked any more.
 - **Dashboard**: all check-ins of the month under the calendar (search, a day filter, 20 a page, edit / delete in place);
   clicking a calendar day opens that day in a window. "Courses left per student" is paginated. A reload button.
+
+## Phase 10: courses with no make-up classes / คอร์สไม่ชดเชย
+
+Migration 0011 (runs by itself in Docker). Every existing course stays "make-up allowed" (the default).
+
+- **Course form → "No make-up (ไม่ชดเชย)"**, a checkbox chosen when the course is created. It can't be changed
+  afterwards: delete the course (End course for its students first) and create a new one. Courses already sold
+  keep the type they were sold with.
+- **In a no-make-up course a leave (ลา, also "cancel" by the student) or an absence (ขาด) costs quota as if the
+  student came**: 1 session, or for an hour course the hours of the leave's time (Leave from → Leave to, required).
+  Such a leave can't be made up later.
+- That use counts as earned revenue and is not refunded by End course. A leave never runs over into a per-visit
+  charge. Teacher pay is unchanged: no pay when no student was present.
+- If the school or the teacher cancels, record nothing: no quota is taken.
+- Make-up courses work as before (leave free and can be made up; "absent costs 1 session" still optional).
+
+## Phase 11: camera photos, camera switch, form drafts
+
+- **Student photo by camera**: the student page and the Add student form have **Upload** (a file) and **Camera**
+  buttons. Camera shows a live picture cropped to the card's photo shape; Take photo → Retake / Use photo.
+  With more than one camera there is a camera list and a switch button (the choice is remembered).
+- **Check-in page**: with more than one camera, pick the camera or press **Switch camera** while scanning
+  (remembered on that device). Front cameras are mirrored, back cameras not; the Mirror box still works.
+- **Half-filled forms are kept** in this browser (never sent to the server): add/edit student, add/edit course,
+  add a course to a student, Manual check-in, record / edit a payment. Reopening the form shows
+  "กู้ข้อมูลที่กรอกค้างไว้" with a **ล้างฟอร์ม** button. Cancel keeps the draft; Save clears it; drafts expire
+  after 7 days and are all wiped at Log out. Photos are not kept in drafts.
+- Cameras need https (or localhost) and the browser's permission to use the camera.
 
 ## Deploy without Docker (Linux service)
 

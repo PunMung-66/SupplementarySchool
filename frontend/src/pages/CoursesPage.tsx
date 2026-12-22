@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useFormDraft } from "@/lib/draft";
+import { DraftNote } from "@/components/DraftNote";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { api, UNIT_LABEL, type Course } from "@/lib/api";
 import { SearchBox } from "@/components/SearchBox";
@@ -37,7 +39,7 @@ export default function CoursesPage() {
             <TBody>
               {courses.map((c) => (
                 <tr key={c.id} className={c.is_active ? "" : "opacity-60"}>
-                  <Td className="font-semibold">{c.name}</Td>
+                  <Td className="font-semibold">{c.name}{c.no_makeup && <Badge variant="warning" className="ml-1">ไม่ชดเชย</Badge>}</Td>
                   <Td>{c.subject ?? <span className="text-muted-foreground">ทุกวิชา</span>}</Td>
                   <Td>{c.level ?? "-"}</Td>
                   <Td>{c.quota_amount} {UNIT_LABEL[c.quota_unit]}</Td>
@@ -83,8 +85,9 @@ function CourseDialog({ course, onClose, onSaved }: { course: Course | null; onC
     name: course?.name ?? "", subject: course?.subject ?? "", level: course?.level ?? "",
     price: course ? String(course.price) : "", quota_unit: course?.quota_unit ?? "hour",
     quota_amount: course ? String(course.quota_amount) : "", valid_days: course?.valid_days ? String(course.valid_days) : "",
-    absent_deducts: course?.absent_deducts ?? false, is_active: course?.is_active ?? true,
+    absent_deducts: course?.absent_deducts ?? false, no_makeup: course?.no_makeup ?? false, is_active: course?.is_active ?? true,
   });
+  const draft = useFormDraft(course ? `course:edit:${course.id}` : "course:new", f, setF);
   const [errs, setErrs] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => { setF({ ...f, [k]: e.target.value }); setErrs({ ...errs, [k]: "" }); };
@@ -97,11 +100,12 @@ function CourseDialog({ course, onClose, onSaved }: { course: Course | null; onC
     if (Object.keys(missing).length) return;
     const body = {
       ...f, subject: f.subject || null, level: f.level || null, price: Number(f.price), quota_amount: Number(f.quota_amount),
-      valid_days: f.valid_days ? Number(f.valid_days) : null, absent_deducts: f.quota_unit === "session" && f.absent_deducts,
+      valid_days: f.valid_days ? Number(f.valid_days) : null, absent_deducts: f.quota_unit === "session" && !f.no_makeup && f.absent_deducts,
     };
     try {
       if (course) await api(`/api/courses/${course.id}`, { method: "PATCH", json: body });
       else await api("/api/courses", { method: "POST", json: body });
+      draft.clear();
       toast(course ? "Saved" : "เพิ่มคอร์สแล้ว");
       onSaved();
     } catch (err) {
@@ -118,6 +122,7 @@ function CourseDialog({ course, onClose, onSaved }: { course: Course | null; onC
           <DialogDescription>เว้นวิชาว่าง = ใช้ได้ทุกวิชา · การแก้ราคา/จำนวน ไม่กระทบคอร์สที่นักเรียนซื้อไปแล้ว · ไม่ต้องใส่เวลาเรียน (ดูได้ที่ Schedule) · คอร์สไม่ผูกกับครู เลือกครูตอนเช็คชื่อ</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} noValidate className="grid gap-3 sm:grid-cols-2">
+          <DraftNote draft={draft} className="sm:col-span-2" />
           <RequiredNote />
           <Field label="Course name" required error={errs.name} className="sm:col-span-2">
             <Input value={f.name} onChange={set("name")} aria-invalid={!!errs.name} placeholder="เช่น คณิต ม.1 20 ชั่วโมง" />
@@ -137,7 +142,18 @@ function CourseDialog({ course, onClose, onSaved }: { course: Course | null; onC
             <Input type="number" min="0" value={f.price} onChange={set("price")} aria-invalid={!!errs.price} />
           </Field>
           <Field label="Valid for (days)"><Input type="number" min="1" value={f.valid_days} onChange={set("valid_days")} placeholder="ว่าง = ไม่หมดอายุ" /></Field>
-          {f.quota_unit === "session" && (
+          <div className="sm:col-span-2 rounded-md border border-border p-2">
+            <label className={`flex items-center gap-2 text-sm ${course ? "opacity-70" : ""}`}>
+              <input type="checkbox" checked={f.no_makeup} disabled={!!course} onChange={(e) => setF({ ...f, no_makeup: e.target.checked })} />
+              <span className="font-semibold">No make-up (ไม่ชดเชย)</span>
+            </label>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {course
+                ? "แก้ไม่ได้หลังสร้างคอร์ส ถ้าต้องการเปลี่ยน ให้ลบคอร์สแล้วสร้างใหม่"
+                : "ติ๊ก = นักเรียนลาหรือแจ้งยกเลิก (หรือขาด) ก็หักโควตาเหมือนมาเรียน และเรียนชดเชยไม่ได้ · ไม่ติ๊ก = ชดเชยได้ ลาไม่หักโควตา · ตั้งแล้วแก้ไม่ได้"}
+            </p>
+          </div>
+          {f.quota_unit === "session" && !f.no_makeup && (
             <label className="flex items-center gap-2 text-sm sm:col-span-2">
               <input type="checkbox" checked={f.absent_deducts} onChange={(e) => setF({ ...f, absent_deducts: e.target.checked })} />
               ขาดเรียน (ไม่แจ้งลา) หักโควตา 1 ครั้ง

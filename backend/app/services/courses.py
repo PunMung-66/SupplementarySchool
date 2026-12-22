@@ -49,10 +49,12 @@ class CourseService:
 
     def update(self, course_id: int, data: CourseUpdate, now: datetime) -> Course:
         c = self.get(course_id)
+        if data.no_makeup is not None and data.no_makeup != c.no_makeup:
+            raise Invalid("เปลี่ยนแบบชดเชยได้ / ไม่ชดเชย ไม่ได้ ถ้าต้องการเปลี่ยน ให้ลบคอร์สแล้วสร้างใหม่")
         for k, v in data.model_dump(exclude_unset=True).items():
             if isinstance(v, str):
                 v = v.strip() or None
-            if k in ("name", "price", "quota_unit", "quota_amount", "absent_deducts", "is_active") and v is None:
+            if k in ("name", "price", "quota_unit", "quota_amount", "absent_deducts", "no_makeup", "is_active") and v is None:
                 continue
             setattr(c, k, v)
         self._validate(c)

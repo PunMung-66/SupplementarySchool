@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useFormDraft } from "@/lib/draft";
+import { DraftNote } from "@/components/DraftNote";
+import { CameraCaptureDialog } from "@/components/CameraCapture";
 import { Link, useNavigate } from "react-router-dom";
-import { IdCard, Pencil, Plus, Printer, Search, X } from "lucide-react";
+import { Camera, IdCard, Pencil, Plus, Printer, Search, Upload, X } from "lucide-react";
 import { api, baht, UNIT_LABEL, type Course, type Outstanding, type Student } from "@/lib/api";
 import { useFeedback } from "@/components/feedback";
 import { StatusDot } from "@/components/StatusDot";
@@ -135,6 +138,8 @@ export function StudentFormDialog({ student, onClose, onSaved }: { student: Stud
     student ? Object.fromEntries(Object.keys(EMPTY).map((k) => [k, (student as unknown as Record<string, string | null>)[k] ?? ""])) as typeof EMPTY : EMPTY,
   );
   const [photo, setPhoto] = useState<File | null>(null);
+  const [shooting, setShooting] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<string | null>(null);
   useEffect(() => {
     if (!photo) { setPreview(null); return; }
@@ -149,6 +154,7 @@ export function StudentFormDialog({ student, onClose, onSaved }: { student: Stud
   const [picked, setPicked] = useState<PickedCourse[]>([]);
   const { toast } = useFeedback();
   useEffect(() => { if (!student) api<Course[]>("/api/courses?active_only=true").then(setCourses).catch(() => {}); }, [student]);
+  const draft = useFormDraft(student ? `student:edit:${student.id}` : "student:new", { form, picked }, (d) => { setForm(d.form); setPicked(d.picked); });
   const set = (k: keyof typeof EMPTY) => (e: { target: { value: string } }) => { setForm((f) => ({ ...f, [k]: e.target.value })); setErrs((x) => ({ ...x, [k]: "" })); };
   const setPick = (i: number, p: Partial<PickedCourse>) => setPicked((xs) => xs.map((x, j) => (j === i ? { ...x, ...p } : x)));
 
@@ -173,6 +179,7 @@ export function StudentFormDialog({ student, onClose, onSaved }: { student: Stud
         fd.append("file", photo);
         await api(`/api/students/${saved.id}/photo`, { method: "POST", body: fd });
       }
+      draft.clear();
       toast(student ? "Saved" : `เพิ่ม ${saved.nickname} (${saved.student_code}) แล้ว`);
       onSaved(saved);
     } catch (err) {
@@ -190,6 +197,7 @@ export function StudentFormDialog({ student, onClose, onSaved }: { student: Stud
           <DialogDescription>รหัสนักเรียนสร้างอัตโนมัติ</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} noValidate className="grid gap-3 sm:grid-cols-2">
+          <DraftNote draft={draft} className="sm:col-span-2" />
           <RequiredNote />
           <Field label="Nickname" required error={errs.nickname} className="sm:col-start-1">
             <Input value={form.nickname} onChange={set("nickname")} aria-invalid={!!errs.nickname} />
@@ -211,7 +219,14 @@ export function StudentFormDialog({ student, onClose, onSaved }: { student: Stud
           <Field label="Photo" className="sm:col-span-2">
             <div className="flex items-center gap-3">
               <StudentAvatar url={preview ?? student?.photo_url} className="h-24 w-20 shrink-0" />
-              <Input type="file" accept="image/*" onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} />
+              <input ref={fileInput} type="file" accept="image/*" className="hidden" onChange={(e) => { setPhoto(e.target.files?.[0] ?? null); e.target.value = ""; }} />
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="outline" size="sm" onClick={() => fileInput.current?.click()}><Upload className="h-4 w-4" />Upload</Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => setShooting(true)}><Camera className="h-4 w-4" />Camera</Button>
+                {photo && <Button type="button" variant="ghost" size="sm" onClick={() => setPhoto(null)} aria-label="Remove chosen photo"><X className="h-4 w-4" /></Button>}
+                <span className="w-full text-xs text-muted-foreground">{photo ? `เลือกแล้ว: ${photo.name}` : "เลือกรูปจากไฟล์ หรือถ่ายด้วยกล้อง"}</span>
+              </div>
+              {shooting && <CameraCaptureDialog onClose={() => setShooting(false)} onCapture={(f) => setPhoto(f)} />}
             </div>
           </Field>
           <Field label="Note" className="sm:col-span-2"><Textarea value={form.note} onChange={set("note")} /></Field>

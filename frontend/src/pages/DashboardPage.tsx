@@ -497,7 +497,7 @@ function RemainingCard({ refreshKey }: { refreshKey: number }) {
             {(rows ?? []).map((p) => (
               <tr key={p.id}>
                 <Td><Link className="font-semibold text-primary hover:underline" to={`/students/${p.student_id}`}>{p.student_nickname}</Link> <span className="text-xs text-muted-foreground">{p.student_code}</span></Td>
-                <Td>{p.course_name}</Td>
+                <Td>{p.course_name}{p.no_makeup && <Badge variant="warning" className="ml-1">ไม่ชดเชย</Badge>}</Td>
                 <Td className="whitespace-nowrap text-right font-semibold">{fmtQuota(p.remaining, p.quota_unit)}</Td>
                 <Td><StatusDot tone={TONE[p.status]} label={LABEL[p.status]} showLabel /></Td>
                 <Td className="whitespace-nowrap text-xs">{p.expires_at ? fmtDateOf(p.expires_at) : "-"}</Td>

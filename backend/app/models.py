@@ -100,6 +100,8 @@ class Attendance(SQLModel, table=True):
     pay_per_visit: bool = Field(default=False)
     # hours of a course check-in beyond what was left on the course: charged per visit (fee), course stays at 0
     overflow_hours: Decimal | None = Field(default=None, sa_column=Column(Numeric(5, 2), nullable=True))
+    # leave / absence in an hour-based no-make-up course: hours taken from the course (from the leave's start-end time)
+    deduct_hours: Decimal | None = Field(default=None, sa_column=Column(Numeric(5, 2), nullable=True))
     makeup_for_id: int | None = Field(default=None, foreign_key="attendance.id")
     note: str | None = Field(default=None)
     created_by: int = Field(foreign_key="staff_users.id")
@@ -146,6 +148,7 @@ class Course(SQLModel, table=True):
     quota_amount: Decimal = Field(sa_column=Column(Numeric(8, 2), nullable=False))
     valid_days: int | None = Field(default=None)
     absent_deducts: bool = Field(default=False)
+    no_makeup: bool = Field(default=False)  # ไม่ชดเชย: a leave or absence costs quota as if the student came; fixed at creation
     is_active: bool = Field(default=True)
     teacher_id: int | None = Field(default=None, foreign_key="teachers.id")  # usual teacher, pre-filled at check-in
     is_archived: bool = Field(default=False)  # "deleted" but kept because history points at it
@@ -169,6 +172,7 @@ class Enrollment(SQLModel, table=True):
     teacher_id: int | None = Field(default=None, foreign_key="teachers.id")  # this student's teacher (else the course's)
     is_archived: bool = Field(default=False)  # removed from the student but kept for history
     ended_at: datetime | None = Field(default=None)  # "End course": closed early, unused part refunded
+    no_makeup: bool = Field(default=False)  # copied from the course when sold: leave / absence costs quota
     note: str | None = Field(default=None)
     created_by: int = Field(foreign_key="staff_users.id")
     created_at: datetime = Field(default_factory=utcnow)

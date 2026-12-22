@@ -1,4 +1,6 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useFormDraft } from "@/lib/draft";
+import { DraftNote } from "@/components/DraftNote";
 import { api, fmtQuota, STATUS_LABEL, type AttStatus, type Attendance, type Enrollment, type Student, type Teacher } from "@/lib/api";
 import { fmtThaiDate, toLocalInput } from "@/lib/time";
 import { useTeachers } from "@/lib/useTeachers";
@@ -54,6 +56,7 @@ export function EditAttendanceDialog({ record, onClose, onSaved }: { record: Att
   }, [record.id, record.student_id]);
 
   const defaultTime = (t: string) => `${record.attend_date}T${t}`;
+  const editNoMakeup = !form.ppv && !!packages.find((p) => String(p.id) === form.enrollment)?.no_makeup;
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -98,19 +101,21 @@ export function EditAttendanceDialog({ record, onClose, onSaved }: { record: Att
               {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </Select>
           </Field>
-          <Field label="Billable hours (blank = from times)">
-            <Input type="number" step="0.5" min="0" max="24" value={form.hours} onChange={(e) => setForm({ ...form, hours: e.target.value })} />
-          </Field>
-          {form.status === "present" && (
-            <>
-              <Field label="Check-in time">
-                <DateTimeInput value={form.check_in} fallback={defaultTime("16:00")} onChange={(v) => setForm({ ...form, check_in: v })} />
-              </Field>
-              <Field label="Check-out time">
-                <DateTimeInput value={form.check_out} fallback={defaultTime("18:00")} onChange={(v) => setForm({ ...form, check_out: v })} />
-              </Field>
-            </>
+          {form.status === "present" ? (
+            <Field label="Billable hours (blank = from times)">
+              <Input type="number" step="0.5" min="0" max="24" value={form.hours} onChange={(e) => setForm({ ...form, hours: e.target.value })} />
+            </Field>
+          ) : (
+            <p className="self-end pb-2 text-xs text-muted-foreground">
+              {editNoMakeup ? "คอร์สไม่ชดเชย: ลา/ขาดหักโควตาเหมือนมาเรียน (ชั่วโมงตามช่วงเวลาที่ลา)" : "ลา/ขาด: ไม่หักโควตา (ชดเชยได้)"}
+            </p>
           )}
+          <Field label={form.status === "present" ? "Check-in time" : "Leave from (เวลาเริ่มที่ลา)"}>
+            <DateTimeInput value={form.check_in} fallback={defaultTime("16:00")} onChange={(v) => setForm({ ...form, check_in: v })} />
+          </Field>
+          <Field label={form.status === "present" ? "Check-out time" : "Leave to (เวลาจบที่ลา)"}>
+            <DateTimeInput value={form.check_out} fallback={defaultTime("18:00")} onChange={(v) => setForm({ ...form, check_out: v })} />
+          </Field>
           <Field label="Course" hint={form.ppv ? "จ่ายรายครั้ง: ไม่ตัดชั่วโมง" : form.enrollment === "" ? "ยังไม่ระบุคอร์ส — ยังไม่ตัดชั่วโมง" : undefined}>
             <Select value={form.ppv ? "" : form.enrollment} disabled={form.ppv} onChange={(e) => setForm({ ...form, enrollment: e.target.value })}>
               <option value="">— ยังไม่ระบุ —</option>
@@ -166,10 +171,16 @@ export function ManualCheckinDialog({ defaultDate, onClose, onSaved }: { default
   const [busy, setBusy] = useState(false);
   const usable = packages.filter((p) => !p.is_archived && (p.status === "active" || p.status === "low"));
 
+  const keepPicksFor = useRef<number | null>(null);  // a restored draft sets the student and its course together: don't reset the course
+  const draft = useFormDraft("manual-checkin", { q, studentId, day, status, cin, cout, note, pkg, fee, teacher, makeupFor }, (d) => {
+    keepPicksFor.current = d.studentId;
+    setQ(d.q); setStudentId(d.studentId); setDay(d.day); setStatus(d.status); setCin(d.cin); setCout(d.cout);
+    setNote(d.note); setPkg(d.pkg); setFee(d.fee); setTeacher(d.teacher); setMakeupFor(d.makeupFor);
+  });
   useEffect(() => {
-    setPkg("auto");
-    setMakeupFor("");
     if (!studentId) { setPackages([]); setLeaves([]); return; }
+    if (keepPicksFor.current === studentId) keepPicksFor.current = null;
+    else { setPkg("auto"); setMakeupFor(""); }
     api<Enrollment[]>(`/api/students/${studentId}/enrollments`).then(setPackages).catch(() => {});
     api<Attendance[]>(`/api/students/${studentId}/makeup-candidates`).then(setLeaves).catch(() => {});
   }, [studentId]);
@@ -181,11 +192,16 @@ export function ManualCheckinDialog({ defaultDate, onClose, onSaved }: { default
     return () => window.clearTimeout(t);
   }, [q]);
 
+  const chosen = pkg !== "auto" && pkg !== "none" ? usable.find((p) => String(p.id) === pkg) : pkg === "auto" && usable.length === 1 ? usable[0] : undefined;
+  const noMakeup = !!chosen?.no_makeup;
+  const needLeaveTime = status !== "present" && noMakeup && chosen?.quota_unit === "hour";
+
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!studentId) { setError("กรุณาเลือกนักเรียน"); return; }
     if (!day) { setError("กรุณากรอกวันที่"); return; }
     if (status === "present" && !cin) { setError("กรุณากรอกเวลาเข้า"); return; }
+    if (needLeaveTime && (!cin || !cout)) { setError("คอร์สไม่ชดเชยแบบนับชั่วโมง: กรุณาใส่ช่วงเวลาที่ลา (เริ่ม-จบ)"); return; }
     setBusy(true);
     setError("");
     try {
@@ -198,10 +214,11 @@ export function ManualCheckinDialog({ defaultDate, onClose, onSaved }: { default
           fee: fee === "" ? null : Number(fee),
           teacher_id: teacher ? Number(teacher) : null,
           makeup_for_id: status === "present" && makeupFor ? Number(makeupFor) : null,
-          check_in_at: status === "present" && cin ? `${day}T${cin}:00` : null,
-          check_out_at: status === "present" && cout ? `${day}T${cout}:00` : null,
+          check_in_at: cin && (status === "present" || cout) ? `${day}T${cin}:00` : null,
+          check_out_at: cout && cin ? `${day}T${cout}:00` : null,
         },
       });
+      draft.clear();
       notifyAttendanceChanged();
       toast("บันทึกการเช็คชื่อแล้ว");
       onSaved();
@@ -220,6 +237,7 @@ export function ManualCheckinDialog({ defaultDate, onClose, onSaved }: { default
           <DialogDescription>ใช้เมื่อนักเรียนลืม/ทำบัตรหาย หรือบันทึกย้อนหลัง</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} noValidate className="space-y-3">
+          <DraftNote draft={draft} />
           <RequiredNote />
           <Field label="Student" required>
             <Input placeholder="ค้นหาชื่อ / ชื่อเล่น / รหัส" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -240,10 +258,20 @@ export function ManualCheckinDialog({ defaultDate, onClose, onSaved }: { default
                 {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </Select>
             </Field>
-            {status === "present" && (
+            {status === "present" ? (
               <>
                 <Field label="Check-in time" required><Input type="time" value={cin} onChange={(e) => setCin(e.target.value)} /></Field>
                 <Field label="Check-out time"><Input type="time" value={cout} onChange={(e) => setCout(e.target.value)} /></Field>
+              </>
+            ) : (
+              <>
+                <Field label="Leave from" required={needLeaveTime}><Input type="time" value={cin} onChange={(e) => setCin(e.target.value)} /></Field>
+                <Field label="Leave to" required={needLeaveTime}><Input type="time" value={cout} onChange={(e) => setCout(e.target.value)} /></Field>
+                <p className={`col-span-2 text-xs ${noMakeup ? "text-amber-700" : "text-muted-foreground"}`}>
+                  {noMakeup
+                    ? `คอร์สไม่ชดเชย: ลา/ขาดหักโควตาเหมือนมาเรียน${chosen?.quota_unit === "hour" ? " ตามจำนวนชั่วโมงของช่วงเวลาที่ลา" : " 1 ครั้ง"} และเรียนชดเชยไม่ได้`
+                    : "ช่วงเวลาที่ลา ใส่หรือไม่ใส่ก็ได้ (คอร์สชดเชยได้ ลาไม่หักโควตา)"}
+                </p>
               </>
             )}
           </div>

@@ -4,8 +4,10 @@ Rules
 - Remaining quota = SUM(quota_ledger.delta). Status (active / low / used_up / expired) is computed.
 - An attendance row linked to a package costs:
     present  -> 1 (session unit) or billable_hours (hour unit; 0 until hours are known)
-    leave    -> 0
-    absent   -> 1 if the course has absent_deducts (session unit only), else 0
+    leave    -> 0, or in a no-make-up course (ไม่ชดเชย) the same as a class: 1 session, or the hours of
+                the leave's start-end time (deduct_hours, hour unit)
+    absent   -> like leave in a no-make-up course; else 1 if the course has absent_deducts (session unit), else 0
+  A leave / absence never takes more than is left and is never charged per visit.
 - Whenever an attendance row changes, `sync_attendance` writes compensating ledger rows so the
   net booked for that row equals its current cost (and 0 on any package it no longer uses).
   Ledger rows are never updated or deleted.
@@ -52,11 +54,15 @@ def status_of(enr: Enrollment, remaining: Decimal, now: datetime) -> str:
     return "active"
 
 
-def attendance_cost(rec: Attendance, course: Course) -> Decimal:
+def attendance_cost(rec: Attendance, course: Course, enr: Enrollment | None = None) -> Decimal:
     if rec.status == AttendanceStatus.present.value:
         if course.quota_unit == QuotaUnit.session.value:
             return Decimal(1)
         return Decimal(rec.billable_hours or 0)
+    if enr is not None and enr.no_makeup:  # ไม่ชดเชย: the class was booked, leave / absence counts as a class
+        if course.quota_unit == QuotaUnit.session.value:
+            return Decimal(1)
+        return Decimal(rec.deduct_hours or 0)
     if rec.status == AttendanceStatus.absent.value and course.absent_deducts:
         return Decimal(1)
     return ZERO
@@ -98,6 +104,7 @@ class QuotaService:
             c, rem = courses[e.course_id], remaining.get(e.id, ZERO)
             o = EnrollmentOut.model_validate(e)
             o.course_name, o.subject, o.quota_unit = c.name, c.subject, c.quota_unit
+            o.no_makeup = e.no_makeup
             o.remaining, o.used = _num(rem), _num(Decimal(e.quota_total) - rem)
             o.status = status_of(e, rem, now)
             if s := students.get(e.student_id):
@@ -213,6 +220,7 @@ class QuotaService:
             student_id=student_id, course_id=course.id, quota_total=quota,
             price=data.price if data.price is not None else course.price,
             purchased_at=purchased, expires_at=expires, note=data.note, class_id=data.class_id,
+            no_makeup=course.no_makeup,
             created_by=user_id, created_at=now,
         )
         self.enrollments.add(enr)
@@ -335,11 +343,12 @@ class QuotaService:
         overflow = ZERO
         if rec.enrollment_id is not None:
             enr = self.get(rec.enrollment_id)
-            cost = attendance_cost(rec, self.courses.get(enr.course_id))
+            cost = attendance_cost(rec, self.courses.get(enr.course_id), enr)
             # what is left on the package if this check-in had taken nothing
             left = self.enrollments.remaining_for({enr.id}).get(enr.id, ZERO) - booked.get(enr.id, ZERO)
             take = min(cost, max(left, ZERO))
-            overflow = cost - take
+            # only a class that took place can run over into a per-visit charge
+            overflow = cost - take if rec.status == AttendanceStatus.present.value else ZERO
             targets[enr.id] = -take
         for eid, target in targets.items():
             diff = target - booked.get(eid, ZERO)
