@@ -101,7 +101,7 @@ def test_earned_vs_cash_and_profit(client, clock, teacher, make_class, make_cour
     clock.set(2026, 11, 20, 3, 0)
     e = sell(s["id"], c["id"])  # cash in November
     clock.set(2026, 12, 21, 9, 0)  # Monday 16:00
-    client.post("/api/scan", json={"qr_token": token})
+    client.post("/api/scan", json={"qr_token": token, "teacher_id": t["id"]})  # staff pick the teacher at check-in
     clock.advance(hours=2)
     client.post("/api/scan", json={"qr_token": token})
     nov = client.get("/api/reports/revenue", params={"start": "2026-11-01", "end": "2026-11-30"}).json()

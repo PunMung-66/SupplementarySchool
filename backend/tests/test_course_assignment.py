@@ -37,7 +37,7 @@ def test_unassigned_then_assigned_then_switched(client, clock, make_student, mak
     assert day["records"][0]["unassigned"] is True
 
     rec = patch(client, rec["id"], enrollment_id=ea["id"])  # assigned later on the dashboard
-    assert not rec["unassigned"] and rec["teacher_name"] == "หมวย"  # course's teacher filled in
+    assert not rec["unassigned"] and rec["teacher_name"] is None  # no teacher picked = the school teaches it
     assert pkg(client, ea["id"])["remaining"] == 8
     assert client.get("/api/attendance/unassigned").json() == []
 
@@ -106,7 +106,7 @@ def test_student_courses_edit_and_remove(client, clock, make_student, make_cours
     assert client.patch(f"/api/enrollments/{eid}", json={"price": 500}).status_code == 422  # below paid
     out = client.patch(f"/api/enrollments/{eid}", json={"price": 2500, "expires_on": "2027-03-31",
                                                          "teacher_id": t["id"]}).json()
-    assert (out["price"], out["teacher_name"]) == (2500, "Ben") and out["expires_at"].startswith("2027-03-31T17:00")
+    assert out["price"] == 2500 and out["expires_at"].startswith("2027-03-31T17:00")
     assert client.delete(f"/api/enrollments/{eid}").json()["archived"] is True  # has a payment
     assert client.get(f"/api/students/{s['id']}/enrollments").json()[0]["is_archived"] is True
     clock.set(2026, 12, 21, 9, 0)

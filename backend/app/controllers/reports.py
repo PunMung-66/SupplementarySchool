@@ -33,14 +33,14 @@ def by_course_excel(start: date, end: date, _: AdminDep, svc: ReportServiceDep, 
 
 
 @router.get("/reports/checkins", response_model=CheckinReportOut)
-def checkins(start: date, end: date, _: AdminDep, svc: ReportServiceDep, q: str | None = None):
+def checkins(start: date, end: date, _: AdminDep, svc: ReportServiceDep, q: str | None = None, student: str | None = None):
     """Each check-in that earned money: student, course, teacher, amount, payment status."""
-    return svc.checkins(start, end, q)
+    return svc.checkins(start, end, q, student)
 
 
 @router.get("/reports/checkins.xlsx")
-def checkins_excel(start: date, end: date, _: AdminDep, svc: ReportServiceDep, q: str | None = None):
-    return _xlsx(checkins_xlsx(svc.checkins(start, end, q), settings.school_name), f"checkin_revenue_{start}_{end}.xlsx")
+def checkins_excel(start: date, end: date, _: AdminDep, svc: ReportServiceDep, q: str | None = None, student: str | None = None):
+    return _xlsx(checkins_xlsx(svc.checkins(start, end, q, student), settings.school_name), f"checkin_revenue_{start}_{end}.xlsx")
 
 
 @router.get("/reports/revenue", response_model=RevenueOut)

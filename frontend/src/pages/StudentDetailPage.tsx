@@ -6,7 +6,6 @@ import {
   type Coverage, type PayMethod, type Course, type Enrollment, type LedgerRow, type Student, type StudentMonth,
 } from "@/lib/api";
 import { fmtDateOf, fmtDateTime, fmtThaiDate, fmtTime, hoursLabel, THAI_MONTHS, todayBkk } from "@/lib/time";
-import { useTeachers } from "@/lib/useTeachers";
 import { useFeedback, useRemove } from "@/components/feedback";
 import { StudentFormDialog } from "@/pages/StudentsPage";
 import { Button } from "@/components/ui/button";
@@ -120,7 +119,7 @@ export default function StudentDetailPage() {
         <CardContent className="p-0">
           <Table>
             <THead>
-              <tr><Th>Course</Th><Th>Teacher</Th><Th className="whitespace-nowrap">Bought · Valid until</Th><Th>Used</Th><Th>Payment</Th><Th></Th></tr>
+              <tr><Th>Course</Th><Th className="whitespace-nowrap">Bought · Valid until</Th><Th>Used</Th><Th>Payment</Th><Th></Th></tr>
             </THead>
             <TBody>
               {packages.filter((p) => showArchived || !p.is_archived).map((p) => (
@@ -129,7 +128,6 @@ export default function StudentDetailPage() {
                     <div className="font-semibold">{p.course_name}{p.is_archived && <Badge variant="muted" className="ml-1">removed</Badge>}</div>
                     <div className="text-xs text-muted-foreground">{p.subject ?? "ทุกวิชา"}{p.note ? ` · ${p.note}` : ""}</div>
                   </Td>
-                  <Td>{p.teacher_name ?? <span className="text-muted-foreground">-</span>}</Td>
                   <Td className="whitespace-nowrap text-xs">{fmtDateOf(p.purchased_at)}<div className="text-muted-foreground">ถึง {lastValidDay(p.expires_at)}</div></Td>
                   <Td className="whitespace-nowrap text-xs">
                     {fmtQuota(p.used, p.quota_unit)} / {fmtQuota(p.quota_total, p.quota_unit)}
@@ -176,7 +174,12 @@ export default function StudentDetailPage() {
                     <Td>{r.billable_hours ?? "-"}</Td>
                     <Td>{r.course_name ?? (r.unassigned ? <Badge variant="warning">ยังไม่ระบุคอร์ส</Badge> : <span className="text-muted-foreground">จ่ายรายครั้ง</span>)}</Td>
                     <Td>{r.teacher_name ?? "-"}</Td>
-                    <Td>{r.fee != null ? `${r.fee} ฿` : "-"}</Td>
+                    <Td className="whitespace-nowrap">
+                      {r.fee != null && r.fee > 0
+                        ? <StatusDot tone={r.fee_state === "paid" ? "success" : r.fee_state === "partial" ? "warning" : "danger"} showLabel
+                            label={`${baht(r.fee)} ฿${r.overflow_hours != null && !r.pay_per_visit ? ` (เกินคอร์ส ${r.overflow_hours} ชม.)` : ""} · ${r.fee_state === "paid" ? "จ่ายแล้ว" : "ยังไม่จ่าย"}`} />
+                        : "-"}
+                    </Td>
                   </tr>
                 ))}
                 {!month.records.length && <tr><Td colSpan={8} className="py-6 text-center text-muted-foreground">ไม่มีรายการ</Td></tr>}
@@ -202,7 +205,6 @@ export default function StudentDetailPage() {
  *  (archived when it has check-ins or payments, so old check-ins and money stay as they were). */
 function SellDialog({ studentId, replacing, onClose, onSaved }: { studentId: number; replacing?: Enrollment; onClose: () => void; onSaved: () => void }) {
   const [courses, setCourses] = useState<Course[]>([]);
-  const teachers = useTeachers();
   const { toast } = useFeedback();
   const [courseId, setCourseId] = useState("");
   const [price, setPrice] = useState("");
@@ -210,7 +212,6 @@ function SellDialog({ studentId, replacing, onClose, onSaved }: { studentId: num
   const [note, setNote] = useState("");
   const [paidNow, setPaidNow] = useState("");
   const [method, setMethod] = useState<PayMethod | "">("cash");
-  const [teacherId, setTeacherId] = useState("");
   const [errs, setErrs] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
   useEffect(() => { api<Course[]>("/api/courses?active_only=true").then(setCourses).catch(() => {}); }, []);
@@ -223,7 +224,6 @@ function SellDialog({ studentId, replacing, onClose, onSaved }: { studentId: num
     setPrice(c ? String(c.price) : "");
     setPaidNow(c ? String(c.price) : "");
     setQuota(c ? String(c.quota_amount) : "");
-    setTeacherId(c?.teacher_id ? String(c.teacher_id) : "");
   }
 
   async function submit(e: FormEvent) {
@@ -233,15 +233,11 @@ function SellDialog({ studentId, replacing, onClose, onSaved }: { studentId: num
     setErrs(missing);
     if (Object.keys(missing).length) return;
     try {
-      const enr = await api<Enrollment>(`/api/students/${studentId}/enrollments`, {
+      await api<Enrollment>(`/api/students/${studentId}/enrollments`, {
         method: "POST", json: {
           course_id: Number(courseId), price: Number(price), paid_now: Number(paidNow || 0), payment_method: method || null,
           quota_total: Number(quota), note: note || null },
       });
-      // this student's own teacher, when it differs from the course's usual one
-      if (teacherId && Number(teacherId) !== course?.teacher_id) {
-        await api(`/api/enrollments/${enr.id}`, { method: "PATCH", json: { teacher_id: Number(teacherId) } });
-      }
       if (replacing) {
         await api(`/api/enrollments/${replacing.id}`, { method: "DELETE" });
         toast(`เปลี่ยนจาก ${replacing.course_name} เป็น ${course?.name ?? ""} แล้ว`);
@@ -292,12 +288,6 @@ function SellDialog({ studentId, replacing, onClose, onSaved }: { studentId: num
                 <p className="text-xs text-amber-700">ผ่อนชำระ: ค้างอีก {baht(Number(price) - Number(paidNow || 0))} บาท — บันทึกงวดถัดไปได้ที่ปุ่ม “Payments”</p>
               )}
               <p className="text-xs text-muted-foreground">{course.valid_days ? `ใช้ได้ ${course.valid_days} วันนับจากวันนี้ (แก้วันหมดอายุได้ทีหลัง)` : "ไม่มีวันหมดอายุ"}</p>
-              <Field label="Teacher" hint="ครูของนักเรียนคนนี้ในคอร์สนี้ (ค่าเริ่มต้น = ครูประจำคอร์ส)">
-                <Select value={teacherId} onChange={(e) => setTeacherId(e.target.value)}>
-                  <option value="">— ไม่ระบุ —</option>
-                  {teachers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-                </Select>
-              </Field>
             </>
           )}
           <Field label="Note"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="เช่น โปรโมชัน" /></Field>
@@ -312,12 +302,11 @@ function SellDialog({ studentId, replacing, onClose, onSaved }: { studentId: num
   );
 }
 
-/** Edit one of the student's courses: price, last day of use, teacher, note. */
+/** Edit one of the student's courses: price, last day of use, note. (The teacher is picked at each check-in.) */
 function EditPackageDialog({ pkg, onClose, onSaved }: { pkg: Enrollment; onClose: () => void; onSaved: () => void }) {
-  const teachers = useTeachers();
   const { toast } = useFeedback();
   const [f, setF] = useState({
-    price: String(pkg.price), expires_on: lastValidIso(pkg.expires_at), teacher_id: pkg.teacher_id ? String(pkg.teacher_id) : "", note: pkg.note ?? "",
+    price: String(pkg.price), expires_on: lastValidIso(pkg.expires_at), note: pkg.note ?? "",
   });
   const [errs, setErrs] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
@@ -329,7 +318,7 @@ function EditPackageDialog({ pkg, onClose, onSaved }: { pkg: Enrollment; onClose
     if (Object.keys(missing).length) return;
     try {
       await api(`/api/enrollments/${pkg.id}`, { method: "PATCH", json: {
-        price: Number(f.price), expires_on: f.expires_on || null, teacher_id: f.teacher_id ? Number(f.teacher_id) : null, note: f.note || null,
+        price: Number(f.price), expires_on: f.expires_on || null, note: f.note || null,
       } });
       toast("Saved");
       onSaved();
@@ -351,12 +340,6 @@ function EditPackageDialog({ pkg, onClose, onSaved }: { pkg: Enrollment; onClose
           </Field>
           <Field label="Valid until" hint="วันสุดท้ายที่ใช้ได้ · ว่าง = ไม่หมดอายุ">
             <DateInput value={f.expires_on} onChange={(v) => setF({ ...f, expires_on: v })} />
-          </Field>
-          <Field label="Teacher" className="sm:col-span-2" hint="ว่าง = ใช้ครูประจำคอร์ส">
-            <Select value={f.teacher_id} onChange={(e) => setF({ ...f, teacher_id: e.target.value })}>
-              <option value="">— ครูประจำคอร์ส —</option>
-              {teachers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-            </Select>
           </Field>
           <Field label="Note" className="sm:col-span-2"><Input value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} /></Field>
           {f.expires_on && f.expires_on < todayBkk() && <p className="text-xs text-amber-700 sm:col-span-2">วันนี้เลยวันหมดอายุแล้ว — คอร์สนี้จะไม่ถูกใช้ตอนเช็คชื่อ (หมดอายุหลัง {fmtThaiDate(f.expires_on)})</p>}
@@ -484,13 +467,14 @@ function PaymentsDialog({ pkg, onClose, onChanged }: { pkg: Enrollment; onClose:
   const load = useCallback(async () => {
     const c = await api<Coverage>(`/api/enrollments/${pkg.id}/coverage`);
     setCov(c);
-    setAmount(c.enrollment.outstanding > 0 ? String(c.enrollment.outstanding) : "");
+    setAmount("");  // staff type the amount received; 0 = nothing paid
   }, [pkg.id]);
   useEffect(() => { void load(); }, [load]);
 
   async function pay(e: FormEvent) {
     e.preventDefault();
     setError("");
+    if (!(Number(amount || 0) > 0)) { setError("กรุณากรอกจำนวนเงิน (มากกว่า 0)"); return; }
     try {
       await api(`/api/enrollments/${pkg.id}/payments`, { method: "POST", json: { amount: Number(amount), method: method || null, note: note || null } });
       setNote("");

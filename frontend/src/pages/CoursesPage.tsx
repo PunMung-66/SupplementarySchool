@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { api, UNIT_LABEL, type Course } from "@/lib/api";
-import { useTeachers } from "@/lib/useTeachers";
 import { SearchBox } from "@/components/SearchBox";
 import { useFeedback, useRemove } from "@/components/feedback";
 import { Button } from "@/components/ui/button";
@@ -31,7 +30,7 @@ export default function CoursesPage() {
         <CardContent className="p-0">
           <Table>
             <THead>
-              <tr><Th>Course</Th><Th>Subject</Th><Th>Level</Th><Th>Teacher</Th><Th>Quota</Th><Th>Price</Th><Th>Valid for</Th><Th>Status</Th><Th></Th></tr>
+              <tr><Th>Course</Th><Th>Subject</Th><Th>Level</Th><Th>Quota</Th><Th>Price</Th><Th>Valid for</Th><Th>Status</Th><Th></Th></tr>
             </THead>
             <TBody>
               {courses.map((c) => (
@@ -39,7 +38,6 @@ export default function CoursesPage() {
                   <Td className="font-semibold">{c.name}</Td>
                   <Td>{c.subject ?? <span className="text-muted-foreground">ทุกวิชา</span>}</Td>
                   <Td>{c.level ?? "-"}</Td>
-                  <Td>{c.teacher_name ?? <span className="text-muted-foreground">-</span>}</Td>
                   <Td>{c.quota_amount} {UNIT_LABEL[c.quota_unit]}</Td>
                   <Td>{c.price.toLocaleString("th-TH")} ฿</Td>
                   <Td>{c.valid_days ? `${c.valid_days} วัน` : "ไม่หมดอายุ"}</Td>
@@ -64,14 +62,12 @@ export default function CoursesPage() {
 }
 
 function CourseDialog({ course, onClose, onSaved }: { course: Course | null; onClose: () => void; onSaved: () => void }) {
-  const teachers = useTeachers();
   const { toast } = useFeedback();
   const [f, setF] = useState({
     name: course?.name ?? "", subject: course?.subject ?? "", level: course?.level ?? "",
     price: course ? String(course.price) : "", quota_unit: course?.quota_unit ?? "hour",
     quota_amount: course ? String(course.quota_amount) : "", valid_days: course?.valid_days ? String(course.valid_days) : "",
     absent_deducts: course?.absent_deducts ?? false, is_active: course?.is_active ?? true,
-    teacher_id: course?.teacher_id ? String(course.teacher_id) : "",
   });
   const [errs, setErrs] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
@@ -86,7 +82,6 @@ function CourseDialog({ course, onClose, onSaved }: { course: Course | null; onC
     const body = {
       ...f, subject: f.subject || null, level: f.level || null, price: Number(f.price), quota_amount: Number(f.quota_amount),
       valid_days: f.valid_days ? Number(f.valid_days) : null, absent_deducts: f.quota_unit === "session" && f.absent_deducts,
-      teacher_id: f.teacher_id ? Number(f.teacher_id) : null,
     };
     try {
       if (course) await api(`/api/courses/${course.id}`, { method: "PATCH", json: body });
@@ -104,7 +99,7 @@ function CourseDialog({ course, onClose, onSaved }: { course: Course | null; onC
       <DialogContent className="max-w-xl">
         <DialogHeader>
           <DialogTitle>{course ? "Edit course" : "Add course"}</DialogTitle>
-          <DialogDescription>เว้นวิชาว่าง = ใช้ได้ทุกวิชา · การแก้ราคา/จำนวน ไม่กระทบคอร์สที่นักเรียนซื้อไปแล้ว · ไม่ต้องใส่เวลาเรียน (ดูได้ที่ Schedule)</DialogDescription>
+          <DialogDescription>เว้นวิชาว่าง = ใช้ได้ทุกวิชา · การแก้ราคา/จำนวน ไม่กระทบคอร์สที่นักเรียนซื้อไปแล้ว · ไม่ต้องใส่เวลาเรียน (ดูได้ที่ Schedule) · คอร์สไม่ผูกกับครู เลือกครูตอนเช็คชื่อ</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} noValidate className="grid gap-3 sm:grid-cols-2">
           <RequiredNote />
@@ -113,12 +108,6 @@ function CourseDialog({ course, onClose, onSaved }: { course: Course | null; onC
           </Field>
           <Field label="Subject"><Input value={f.subject} onChange={set("subject")} placeholder="ว่าง = ทุกวิชา" /></Field>
           <Field label="Level"><Input value={f.level} onChange={set("level")} placeholder="เช่น ม.1" /></Field>
-          <Field label="Usual teacher" className="sm:col-span-2" hint="ครูประจำคอร์ส — ใช้เป็นค่าเริ่มต้นตอนเช็คชื่อ (เปลี่ยนได้ทุกครั้ง)">
-            <Select value={f.teacher_id} onChange={set("teacher_id")}>
-              <option value="">— ไม่ระบุ —</option>
-              {teachers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-            </Select>
-          </Field>
           <Field label="Quota unit" required>
             <Select value={f.quota_unit} onChange={set("quota_unit")}>
               <option value="hour">Hours</option>

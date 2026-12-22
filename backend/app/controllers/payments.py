@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 
 from ..deps import AdminDep, NowDep, PaymentServiceDep, StaffDep
-from ..schemas import CoverageOut, OutstandingOut, PaymentBoardRow, PaymentIn, PaymentOut, VoidIn
+from ..schemas import CoverageOut, OutstandingOut, PaymentBoardRow, PaymentIn, PaymentOut, VisitPaidIn, VisitPaymentsOut, VoidIn
 
 router = APIRouter(prefix="/api", tags=["payments"])
 
@@ -34,3 +34,21 @@ def payment_board(_: StaffDep, svc: PaymentServiceDep, now: NowDep, all: bool = 
 def outstanding(_: StaffDep, svc: PaymentServiceDep, now: NowDep):
     """Students who still owe money or have taken classes not paid for yet."""
     return svc.outstanding(now)
+
+
+@router.get("/attendance/{attendance_id}/payments", response_model=VisitPaymentsOut)
+def visit_payments(attendance_id: int, _: StaffDep, svc: PaymentServiceDep):
+    """A per-visit charge (pay-per-visit fee or overflow of a course check-in) and its payments."""
+    return svc.visit_detail(attendance_id)
+
+
+@router.post("/attendance/{attendance_id}/payments", response_model=PaymentOut, status_code=201)
+def record_visit_payment(attendance_id: int, data: PaymentIn, user: StaffDep, svc: PaymentServiceDep, now: NowDep):
+    """Money received for a per-visit charge (full or part)."""
+    return svc.record_visit(attendance_id, data, user.id, now)
+
+
+@router.put("/attendance/{attendance_id}/paid", response_model=VisitPaymentsOut)
+def set_visit_paid(attendance_id: int, data: VisitPaidIn, user: StaffDep, svc: PaymentServiceDep, now: NowDep):
+    """The "Paid" tick of a per-visit charge: paid in full now, or not paid (its payments are voided)."""
+    return svc.set_visit_paid(attendance_id, data, user.id, now)

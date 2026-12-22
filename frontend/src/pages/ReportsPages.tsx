@@ -6,15 +6,16 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Table, TBody, THead, Td, Th } from "@/components/ui/table";
 import { ReportToolbar, useReportRange } from "@/components/ReportToolbar";
+import { SearchBox } from "@/components/SearchBox";
 import { cn } from "@/lib/utils";
 
-function useReport<T>(path: string, start: string, end: string, q: string) {
+function useReport<T>(path: string, start: string, end: string, q: string, student = "") {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
-    const params = new URLSearchParams({ start, end, ...(q ? { q } : {}) });
+    const params = new URLSearchParams({ start, end, ...(q ? { q } : {}), ...(student ? { student } : {}) });
     api<T>(`${path}?${params}`).then((d) => { setData(d); setError(""); }).catch((e: Error) => setError(e.message));
-  }, [path, start, end, q]);
+  }, [path, start, end, q, student]);
   return { data, error };
 }
 
@@ -84,15 +85,18 @@ export function CheckinRevenuePage() {
   const range = useReportRange();
   const [q, setQ] = useState("");
   const onSearch = useCallback((v: string) => setQ(v), []);
-  const { data, error } = useReport<CheckinReport>("/api/reports/checkins", range.start, range.end, q);
-  const xlsx = `/api/reports/checkins.xlsx?${new URLSearchParams({ start: range.start, end: range.end, ...(q ? { q } : {}) })}`;
+  const [student, setStudent] = useState("");
+  const onStudent = useCallback((v: string) => setStudent(v), []);
+  const { data, error } = useReport<CheckinReport>("/api/reports/checkins", range.start, range.end, q, student);
+  const xlsx = `/api/reports/checkins.xlsx?${new URLSearchParams({ start: range.start, end: range.end, ...(q ? { q } : {}), ...(student ? { student } : {}) })}`;
   return (
     <div className="space-y-4">
       <div>
         <h1 className="text-2xl font-bold">Check-in revenue</h1>
         <p className="text-sm text-muted-foreground">{rangeText(range.start, range.end)} · เฉพาะนักเรียนที่มาเช็คอิน</p>
       </div>
-      <ReportToolbar range={range} onSearch={onSearch} excelUrl={xlsx} searchPlaceholder="Search student, course, teacher…" />
+      <ReportToolbar range={range} onSearch={onSearch} excelUrl={xlsx} searchPlaceholder="Search course, teacher…"
+        before={<SearchBox onSearch={onStudent} placeholder="Student: name / nickname / ID" />} />
       {error && <p className="text-sm text-destructive">{error}</p>}
       {data && (
         <Card>
@@ -106,7 +110,7 @@ export function CheckinRevenuePage() {
               </THead>
               <TBody>
                 {data.rows.map((r) => (
-                  <tr key={r.attendance_id}>
+                  <tr key={`${r.attendance_id}-${r.kind}`}>
                     <Td className="whitespace-nowrap">{fmtThaiDate(r.date)}</Td>
                     <Td className="whitespace-nowrap"><Link to={`/students/${r.student_id}`} className="font-medium text-primary hover:underline">{r.nickname}</Link> <span className="text-xs text-muted-foreground">{r.student_code}</span></Td>
                     <Td>{r.course_name}{r.kind === "visit" && <Badge variant="muted" className="ml-1">Pay per visit</Badge>}</Td>

@@ -20,6 +20,11 @@ export interface Attendance {
   /** present, no course and not pay-per-visit yet: staff still has to pick */
   unassigned: boolean;
   teacher_name: string | null;
+  /** hours beyond what was left on the course: charged per visit (fee), the course stays at 0 */
+  overflow_hours: number | null;
+  /** per-visit charge (fee > 0): paid so far and state */
+  fee_paid: number | null;
+  fee_state: PayStatus | null;
 }
 export interface ScanResult {
   action: "check_in" | "check_out" | "duplicate" | "already_checked_out";
@@ -62,7 +67,7 @@ export const PAY_STATUS: Record<PayStatus, { label: string; variant: "success" |
 export type PayMethod = "cash" | "transfer" | "other";
 export const PAY_METHOD: Record<PayMethod, string> = { cash: "เงินสด", transfer: "โอน", other: "อื่น ๆ" };
 export interface Payment {
-  id: number; enrollment_id: number; amount: number; paid_at: string; method: PayMethod | null; note: string | null;
+  id: number; enrollment_id: number | null; attendance_id: number | null; amount: number; paid_at: string; method: PayMethod | null; note: string | null;
   received_by: number; received_by_name: string | null; created_at: string;
   voided_at: string | null; voided_by_name: string | null; void_reason: string | null;
 }
@@ -71,13 +76,20 @@ export interface UsageCoverage {
   state: PayStatus;
 }
 export interface Coverage { enrollment: Enrollment; payments: Payment[]; usage: UsageCoverage[]; prepaid_units: number }
+/** A per-visit charge: a pay-per-visit check-in, or the hours of a course check-in beyond the course. */
+export interface VisitCharge {
+  attendance_id: number; student_id: number; date: string; course_name: string | null; hours: number | null;
+  overflow_hours: number | null; fee: number; paid: number; outstanding: number; state: PayStatus; last_paid_at: string | null;
+}
+export interface VisitPayments { charge: VisitCharge; payments: Payment[] }
 export interface PaymentBoardRow {
   student_id: number; student_code: string; nickname: string; full_name: string; student_status: "active" | "inactive";
   price: number; paid: number; outstanding: number; uncovered_value: number; last_paid_at: string | null;
-  state: PayStatus; studied_today_unpaid: boolean; packages: Enrollment[];
+  state: PayStatus; studied_today_unpaid: boolean; packages: Enrollment[]; visits: VisitCharge[];
 }
 export interface Outstanding {
   student_id: number; student_code: string; nickname: string; outstanding: number; uncovered_value: number; packages: Enrollment[];
+  visits: VisitCharge[];
 }
 export interface LedgerRow {
   id: number; enrollment_id: number; delta: number; reason: "purchase" | "attend" | "adjust" | "refund";

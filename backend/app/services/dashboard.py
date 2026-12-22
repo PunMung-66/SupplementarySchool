@@ -51,9 +51,8 @@ class DashboardService:
         month_recs = [r for r in self.attendance.in_range(first, end) if r.status == AttendanceStatus.present.value]
         cmap = self._course_of(month_recs)
         courses = {c.id: c for c in self.quota.courses.list()}
-        teachers = self.attendance_svc._teacher_names({c.teacher_id for c in courses.values() if c.teacher_id})
         rows: dict[int, CourseBoardRow] = {
-            cid: CourseBoardRow(course_id=cid, course_name=c.name, teacher_name=teachers.get(c.teacher_id))
+            cid: CourseBoardRow(course_id=cid, course_name=c.name, teacher_name=None)
             for cid, c in courses.items() if c.is_active}
         visit = CourseBoardRow(course_id=None, course_name="รายครั้ง (ไม่มีแพ็กเกจ)")
         active = {s.id for s in self.students.search(None, "active", limit=100000)}

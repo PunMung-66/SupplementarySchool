@@ -4,7 +4,7 @@ from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, Response
 
 from ..deps import CardServiceDep, NowDep, QuotaServiceDep, StaffDep, StudentServiceDep
-from ..schemas import CardOut, StudentCreate, StudentOut, StudentUpdate
+from ..schemas import CardOut, StudentCreate, StudentOut, StudentPageOut, StudentUpdate
 
 router = APIRouter(prefix="/api", tags=["students"])
 NO_STORE = {"Cache-Control": "no-store"}
@@ -13,6 +13,14 @@ NO_STORE = {"Cache-Control": "no-store"}
 @router.get("/students", response_model=list[StudentOut])
 def list_students(_: StaffDep, svc: StudentServiceDep, q: str | None = None, status: str | None = None):
     return [svc.to_out(s) for s in svc.search(q, status)]
+
+
+@router.get("/students/page", response_model=StudentPageOut)
+def page_students(_: StaffDep, svc: StudentServiceDep, q: str | None = None, status: str | None = None,
+                  page: Annotated[int, Query(ge=1)] = 1, page_size: Annotated[int, Query(ge=1, le=100)] = 20):
+    """Students list with pagination (search covers all pages)."""
+    items, total = svc.students.page(q, status, (page - 1) * page_size, page_size)
+    return StudentPageOut(items=[svc.to_out(s) for s in items], total=total, page=page, page_size=page_size)
 
 
 @router.post("/students", response_model=StudentOut, status_code=201)

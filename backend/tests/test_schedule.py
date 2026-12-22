@@ -97,7 +97,7 @@ def test_delete_with_history_archives(client, clock, teacher, room, make_class, 
     s = make_student()
     sell(s["id"], c["id"])
     clock.set(2026, 12, 21, 9, 0)
-    rec = client.post("/api/scan", json={"student_id": s["id"]}).json()["attendance"]
+    rec = client.post("/api/scan", json={"student_id": s["id"], "teacher_id": t["id"]}).json()["attendance"]
     assert rec["teacher_name"] == "หมวย"
     for url, listing, name_key in ((f"/api/teachers/{t['id']}", "/api/teachers", "name"),
                                    (f"/api/courses/{c['id']}", "/api/courses", "name"),

@@ -27,6 +27,19 @@ export function CourseAssign({ rec, options, teachers, onSaved, compact }: {
       setBusy(false);
     }
   }
+  async function setPaid(paid: boolean) {
+    setBusy(true);
+    try {
+      await api(`/api/attendance/${rec.id}/paid`, { method: "PUT", json: { paid } });
+      const out = await api<Attendance>(`/api/attendance/${rec.id}`);
+      onSaved(out);
+      toast(paid ? `บันทึกจ่ายแล้ว ${rec.fee} ฿` : "เปลี่ยนเป็นยังไม่จ่าย");
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setBusy(false);
+    }
+  }
   // keep the current course selectable even when it is no longer "usable" (e.g. used up by this very visit)
   const opts = rec.enrollment_id && !options.some((o) => o.id === rec.enrollment_id)
     ? [{ id: rec.enrollment_id, course_name: rec.course_name ?? "คอร์สเดิม", remaining: rec.quota_remaining, quota_unit: rec.quota_unit } as Enrollment, ...options]
@@ -55,9 +68,22 @@ export function CourseAssign({ rec, options, teachers, onSaved, compact }: {
           ฿
         </label>
       )}
-      <Select aria-label="Teacher" value={rec.teacher_id ?? ""} disabled={busy} className={compact ? "h-8 w-32 text-xs" : "w-40"}
+      {!rec.pay_per_visit && rec.overflow_hours != null && rec.fee != null && (
+        <span className="whitespace-nowrap rounded bg-amber-100 px-1.5 py-0.5 text-amber-800" title="ชั่วโมงที่เกินคอร์สคิดเป็นรายครั้ง ถ้าเวลาเช็คอินผิด แก้เวลาแล้วระบบคำนวณใหม่">
+          เกินคอร์ส {rec.overflow_hours} ชม. · รายครั้ง {rec.fee} ฿
+        </span>
+      )}
+      {rec.fee != null && rec.fee > 0 && (
+        <label className="flex items-center gap-1.5 whitespace-nowrap" title="ค่าเรียนรายครั้ง: ติ๊กเมื่อได้รับเงินครบ (เอาติ๊กออก = ยังไม่จ่าย)">
+          <input type="checkbox" checked={rec.fee_state === "paid"} disabled={busy}
+            onChange={(e) => void setPaid(e.target.checked)} />
+          Paid{rec.fee_state === "partial" && <span className="text-amber-700">(จ่ายแล้ว {rec.fee_paid} ฿)</span>}
+        </label>
+      )}
+      <Select aria-label="Teacher" value={rec.teacher_id ?? ""} disabled={busy} className={compact ? "h-8 w-36 text-xs" : "w-48"}
+        title="ครูที่สอนครั้งนี้ · ไม่เลือก = โรงเรียนสอนเอง (ไม่มีค่าสอน)"
         onChange={(e) => void patch({ teacher_id: e.target.value ? Number(e.target.value) : null })}>
-        <option value="">— ครู —</option>
+        <option value="">School · ไม่มีค่าสอน</option>
         {!teacherKnown && <option value={rec.teacher_id!}>{rec.teacher_name ?? "ครูเดิม"}</option>}
         {teachers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
       </Select>

@@ -187,6 +187,24 @@ Run `alembic upgrade head` (migration 0008, keeps all old data).
   SVG logos are not drawn on the PNG card.
 - **Dates** are DD/MM/YYYY with the Buddhist year (21/12/2569) everywhere, Excel included; times are 24h.
 
+## Phase 8: no overflow, per-visit payments, no course teacher / ไม่มีเรียนเกินคอร์ส จ่ายรายครั้ง ครูเลือกตอนเช็คชื่อ
+
+Run `alembic upgrade head` (migration 0009, keeps all old data).
+
+- **A course never goes below 0.** When a check-out uses more than what is left, the course is used up and the extra hours
+  become a per-visit charge (rate per hour × extra hours; for a session course that is used up, the whole visit).
+  Fixing the check-in / check-out time recomputes it: if the corrected time fits the course, the per-visit part disappears.
+  Migration 0009 tops old negative balances back to 0 (without charging anything retroactively).
+- **Per-visit charges** (pay-per-visit and overflow) are unpaid by default. Tick "Paid" on the check-in, or record partial
+  payments in Payments, where each one is its own card ("รายครั้ง dd/mm/yyyy"). Unticking voids those payments.
+  Old pay-per-visit check-ins count as paid. Course packages keep using installments.
+- **Courses have no teacher.** Staff pick the teacher at each check-in; none = "School · ไม่มีค่าสอน" (no teacher pay,
+  the profit is the school's).
+- **Add payment** starts blank and must be more than 0. Clicking a student's name in Payments opens the student page.
+- **Students** list is paginated (20 a page, search and status filter across all pages).
+- **Check-in revenue:** a student search box, plus Today / Yesterday ranges.
+- **Dashboard:** the money card is gone (see Reports); "Courses running low / used up / expired" loads when you press Check.
+
 ## Deploy on the home server with Tailscale
 
 ```bash

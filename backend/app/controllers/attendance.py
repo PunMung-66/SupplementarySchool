@@ -43,6 +43,11 @@ def forgotten(_: StaffDep, svc: AttendanceServiceDep, now: NowDep):
     return svc.records_out(svc.forgotten_checkouts(local_date(now)), now)
 
 
+@router.get("/attendance/{attendance_id:int}", response_model=AttendanceOut)
+def get_one(attendance_id: int, _: StaffDep, svc: AttendanceServiceDep, now: NowDep):
+    return svc.to_out(svc.get(attendance_id), now)
+
+
 @router.patch("/attendance/{attendance_id}", response_model=AttendanceOut)
 def edit(attendance_id: int, data: AttendanceEditIn, user: StaffDep, svc: AttendanceServiceDep, now: NowDep):
     return svc.to_out(svc.edit(attendance_id, data, user.id, now), now, edited=True)

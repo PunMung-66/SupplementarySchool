@@ -9,6 +9,8 @@ Rules
 - Whenever an attendance row changes, `sync_attendance` writes compensating ledger rows so the
   net booked for that row equals its current cost (and 0 on any package it no longer uses).
   Ledger rows are never updated or deleted.
+- A package never goes below 0: a check-in takes at most what is left; the rest is "overflow",
+  charged per visit by the attendance service (see AttendanceService._sync).
 """
 
 from datetime import date, datetime, time, timedelta
@@ -85,8 +87,6 @@ class QuotaService:
         remaining = self.enrollments.remaining_for({e.id for e in items})
         students = self.students.by_ids({e.student_id for e in items})
         classes = self.classes.by_ids({e.class_id for e in items if e.class_id}) if self.classes else {}
-        tids = {e.teacher_id or courses[e.course_id].teacher_id for e in items} - {None}
-        tnames = {t.id: t.name for t in self.teachers.by_ids(tids).values()} if self.teachers and tids else {}
         ids = {e.id for e in items}
         paid = self.payments.paid_totals(ids) if self.payments else {}
         refunded = self.payments.refunded_totals(ids) if self.payments else {}
@@ -98,7 +98,6 @@ class QuotaService:
             o.course_name, o.subject, o.quota_unit = c.name, c.subject, c.quota_unit
             o.remaining, o.used = _num(rem), _num(Decimal(e.quota_total) - rem)
             o.status = status_of(e, rem, now)
-            o.teacher_name = tnames.get(e.teacher_id or c.teacher_id)
             if s := students.get(e.student_id):
                 o.student_code, o.student_nickname = s.student_code, s.nickname
             if cls := classes.get(e.class_id):
@@ -255,13 +254,21 @@ class QuotaService:
         self.enrollments.commit()
         return enr
 
-    def sync_attendance(self, rec: Attendance, user_id: int, now: datetime, note: str | None = None) -> None:
-        """Book compensating ledger rows so this attendance's net cost is correct. Does not commit."""
+    def sync_attendance(self, rec: Attendance, user_id: int, now: datetime, note: str | None = None) -> Decimal:
+        """Book compensating ledger rows so this attendance's net cost is correct. Does not commit.
+        Takes at most what the package has left (never below 0); returns the cost that did not fit
+        (in the course's unit: sessions or hours), 0 when everything fit or there is no package."""
         booked = self.enrollments.attendance_totals(rec.id)
         targets: dict[int, Decimal] = {eid: ZERO for eid in booked}
+        overflow = ZERO
         if rec.enrollment_id is not None:
             enr = self.get(rec.enrollment_id)
-            targets[enr.id] = -attendance_cost(rec, self.courses.get(enr.course_id))
+            cost = attendance_cost(rec, self.courses.get(enr.course_id))
+            # what is left on the package if this check-in had taken nothing
+            left = self.enrollments.remaining_for({enr.id}).get(enr.id, ZERO) - booked.get(enr.id, ZERO)
+            take = min(cost, max(left, ZERO))
+            overflow = cost - take
+            targets[enr.id] = -take
         for eid, target in targets.items():
             diff = target - booked.get(eid, ZERO)
             if diff != 0:
@@ -271,3 +278,4 @@ class QuotaService:
                     note=note or ("เช็คชื่อ" if first else "ปรับตามการแก้ไขการเช็คชื่อ"),
                     created_by=user_id, created_at=now,
                 ))
+        return overflow

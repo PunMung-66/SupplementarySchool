@@ -6,8 +6,11 @@ pay-per-visit (a fee), and which teacher taught it. The timetable is not used he
   several -> "course not chosen yet" (unassigned) until staff pick one on the result card or the dashboard.
 - Quota is deducted only while a package is assigned; switching moves it with compensating ledger rows.
 - Pay-per-visit fee defaults to the per-hour visit rate (Settings) x billable hours; staff can change it.
-- Teacher: the one staff picked, else this student's teacher for the package, else the course's usual
-  teacher, else the teacher of the student's last check-in for that course.
+- A course never goes below 0: hours beyond what is left are "overflow" and are charged per visit
+  (visit rate x overflow hours, in attendance.fee). Derived: recomputed whenever the check-in changes,
+  so fixing a late check-in time that fits the course again removes the per-visit part.
+- Per-visit charges are unpaid until paid (Payments page / "Paid" tick); see PaymentService.
+- Teacher: picked by staff at each check-in. None = the school teaches it (no teacher pay).
 """
 
 from datetime import date, datetime, timedelta
@@ -98,24 +101,19 @@ class AttendanceService:
         if t is None or t.is_archived:
             raise NotFound("ไม่พบครู")
 
-    def default_teacher(self, student_id: int, enrollment_id: int | None) -> int | None:
-        """The course's usual teacher, else whoever taught this student's last check-in of that course
-        (or of pay-per-visit when there is no package)."""
-        course_id = None
-        if enrollment_id is not None:
-            enr = self.quota.get(enrollment_id)
-            if enr.teacher_id is not None and self._teacher_ok(enr.teacher_id):
-                return enr.teacher_id
-            course = self.quota.courses.get(enr.course_id)
-            course_id = course.id
-            if course.teacher_id is not None and self._teacher_ok(course.teacher_id):
-                return course.teacher_id
-        last = self.attendance.last_with(student_id, course_id=course_id, teacher_set=True)
-        return last.teacher_id if last and self._teacher_ok(last.teacher_id) else None
-
-    def _teacher_ok(self, teacher_id: int) -> bool:
-        t = self.teachers.get(teacher_id) if self.teachers is not None else None
-        return t is not None and not t.is_archived
+    def _sync(self, rec: Attendance, user_id: int, now: datetime, note: str | None = None) -> None:
+        """Book the course use and derive the per-visit part of a course check-in (overflow)."""
+        over = self.quota.sync_attendance(rec, user_id, now, note)
+        if rec.enrollment_id is None:
+            rec.overflow_hours = None
+            return
+        hours = None
+        if over > 0 and rec.billable_hours is not None:
+            unit = self.quota.courses.get(self.quota.get(rec.enrollment_id).course_id).quota_unit
+            hours = Decimal(over) if unit == "hour" else Decimal(rec.billable_hours)
+        rec.overflow_hours = hours
+        rate = self.settings.visit_rate() if self.settings is not None else Decimal(0)
+        rec.fee = (rate * hours).quantize(Decimal("0.01")) if hours else None
 
     def unassigned(self) -> list[Attendance]:
         return self.attendance.unassigned()
@@ -125,7 +123,8 @@ class AttendanceService:
         return {t.id: t.name for t in self.teachers.by_ids(ids).values()} if self.teachers is not None and ids else {}
 
     def to_out(self, rec: Attendance, now: datetime, student: Student | None = None, edited: bool | None = None,
-               packages: dict[int, EnrollmentOut] | None = None, teachers: dict[int, str] | None = None) -> AttendanceOut:
+               packages: dict[int, EnrollmentOut] | None = None, teachers: dict[int, str] | None = None,
+               fee_paid: dict[int, Decimal] | None = None) -> AttendanceOut:
         student = student or self.students.get(rec.student_id)
         out = AttendanceOut.model_validate(rec)
         out.forgot_checkout = is_forgot_checkout(rec, local_date(now))
@@ -138,6 +137,11 @@ class AttendanceService:
             out.student_code = student.student_code
             out.student_nickname = student.nickname
             out.student_name = f"{student.first_name} {student.last_name or ''}".strip()
+        if rec.fee is not None and Decimal(rec.fee) > 0:
+            paid = Decimal(fee_paid.get(rec.id, 0) if fee_paid is not None else
+                           (self.quota.payments.visit_paid_totals({rec.id}).get(rec.id, 0) if self.quota.payments else 0))
+            out.fee_paid = float(paid)
+            out.fee_state = "paid" if paid >= Decimal(rec.fee) else ("partial" if paid > 0 else "unpaid")
         if rec.enrollment_id is not None:
             if packages is None:
                 packages = self.quota.describe_ids({rec.enrollment_id}, now)
@@ -151,7 +155,8 @@ class AttendanceService:
         edited = self.attendance.edited_ids([r.id for r in records])
         packages = self.quota.describe_ids({r.enrollment_id for r in records if r.enrollment_id}, now)
         teachers = self._teacher_names({r.teacher_id for r in records if r.teacher_id})
-        return [self.to_out(r, now, students.get(r.student_id), r.id in edited, packages, teachers) for r in records]
+        fee_paid = self.quota.payments.visit_paid_totals({r.id for r in records if r.fee}) if self.quota.payments else {}
+        return [self.to_out(r, now, students.get(r.student_id), r.id in edited, packages, teachers, fee_paid) for r in records]
 
     def quota_info(self, rec: Attendance, now: datetime) -> tuple[EnrollmentOut | None, list[str]]:
         """The package used by this attendance (if any) and warnings to show staff."""
@@ -167,6 +172,8 @@ class AttendanceService:
             "used_up": [f"โควตาหมดแล้ว (คงเหลือ {rem} {unit})"],
             "expired": ["แพ็กเกจหมดอายุแล้ว"],
         }.get(pkg.status, [])
+        if rec.overflow_hours:
+            warn.append(f"เกินคอร์ส {Decimal(rec.overflow_hours):g} ชม. คิดเป็นรายครั้ง {Decimal(rec.fee or 0):,.0f} บาท (ถ้าเวลาเช็คอินผิด แก้เวลาแล้วระบบคำนวณใหม่)")
         if pkg.uncovered_units > 0:  # FIFO: the newest class is the first one not covered by payment
             warn.append(f"ครั้งนี้ยังไม่ได้ชำระเงิน (ใช้เกินยอดที่จ่าย {pkg.uncovered_units:g} {unit} · ค้าง {pkg.outstanding:,.0f} บาท)")
         return pkg, warn
@@ -197,8 +204,6 @@ class AttendanceService:
                   teacher_id: int | None = None, pay_per_visit: bool = False) -> Attendance:
         if teacher_id is not None:
             self._check_teacher(teacher_id)
-        else:
-            teacher_id = self.default_teacher(student.id, enrollment_id)
         rec = Attendance(
             student_id=student.id, attend_date=day, status=AttendanceStatus.present.value,
             method=AttendanceMethod.qr.value, check_in_at=now, enrollment_id=enrollment_id,
@@ -206,7 +211,7 @@ class AttendanceService:
         )
         self.attendance.add(rec)
         self.attendance.flush()
-        self.quota.sync_attendance(rec, user_id, now)
+        self._sync(rec, user_id, now)
         return self.attendance.save(rec)
 
     def scan(self, qr_token: str | None, user_id: int, now: datetime, student_id: int | None = None,
@@ -268,9 +273,10 @@ class AttendanceService:
             self._log(rec, "check_in_at", rec.check_in_at, now, reason, user_id, now)
             rec.status = AttendanceStatus.present.value
             rec.check_in_at = now
-            if rec.teacher_id is None:
-                rec.teacher_id = teacher_id or self.default_teacher(student.id, rec.enrollment_id)
-            self.quota.sync_attendance(rec, user_id, now)
+            if rec.teacher_id is None and teacher_id is not None:
+                self._check_teacher(teacher_id)
+                rec.teacher_id = teacher_id
+            self._sync(rec, user_id, now)
             return "check_in", hello, student, self.attendance.save(rec), usable_today
 
         open_recs = [r for r in present if r.check_out_at is None]
@@ -281,7 +287,7 @@ class AttendanceService:
             rec.check_out_at = now
             rec.billable_hours = round_half_hours(now - rec.check_in_at)
             self._auto_fee(rec)
-            self.quota.sync_attendance(rec, user_id, now)
+            self._sync(rec, user_id, now)
             return "check_out", f"เช็คเอาท์แล้ว บ๊ายบาย {student.nickname}", student, self.attendance.save(rec), usable_today
 
         last = max(present, key=lambda r: r.check_out_at)
@@ -355,12 +361,10 @@ class AttendanceService:
         if data.teacher_id is not None:
             self._check_teacher(data.teacher_id)
             rec.teacher_id = data.teacher_id
-        elif present:
-            rec.teacher_id = self.default_teacher(student.id, enrollment_id)
         self._auto_fee(rec)
         self.attendance.add(rec)
         self.attendance.flush()
-        self.quota.sync_attendance(rec, user_id, now)
+        self._sync(rec, user_id, now)
         return self.attendance.save(rec)
 
     def makeup_candidates(self, student_id: int) -> list[Attendance]:
@@ -397,8 +401,6 @@ class AttendanceService:
             new["fee"] = None if "fee" not in provided else new["fee"]  # back to "course not chosen yet"
         if new["pay_per_visit"] is None:
             new["pay_per_visit"] = rec.pay_per_visit
-        if new["enrollment_id"] is not None and new["teacher_id"] is None and "teacher_id" not in provided:
-            new["teacher_id"] = self.default_teacher(rec.student_id, new["enrollment_id"])
         if new["enrollment_id"] != rec.enrollment_id:
             self._check_day_conflict(rec.student_id, rec.attend_date, new["enrollment_id"], rec.id)
         if "teacher_id" in provided and new["teacher_id"] != rec.teacher_id and new["teacher_id"] is not None:
@@ -421,13 +423,15 @@ class AttendanceService:
         for f in changed:
             self._log(rec, f, getattr(rec, f), new[f], data.reason, user_id, now)
             setattr(rec, f, new[f])
-            self.quota.sync_attendance(rec, user_id, now, note="แก้ไขการเช็คชื่อ" + (f": {data.reason}" if data.reason else ""))
+        self._sync(rec, user_id, now, note="แก้ไขการเช็คชื่อ" + (f": {data.reason}" if data.reason else ""))
         return self.attendance.save(rec)
 
     def delete(self, attendance_id: int, user_id: int, now: datetime) -> None:
         """Remove a check-in record. Quota it used is given back with compensating ledger rows
         (the ledger stays append-only; its rows just lose the link to the deleted record)."""
         rec = self.get(attendance_id)
+        if self.quota.payments is not None and self.quota.payments.visit_paid_totals({rec.id}).get(rec.id, 0) > 0:
+            raise Invalid("เช็คชื่อนี้มีการจ่ายเงินรายครั้งแล้ว เอาติ๊ก \"จ่ายแล้ว\" ออก (หรือยกเลิกการจ่าย) ก่อนลบ")
         rec.enrollment_id = None
         self.quota.sync_attendance(rec, user_id, now, note=f"ลบการเช็คชื่อวันที่ {thai_date(rec.attend_date)}")
         self.attendance.flush()

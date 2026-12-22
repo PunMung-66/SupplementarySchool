@@ -170,6 +170,16 @@ class AttendanceOut(BaseModel):
     student_nickname: str | None = None
     student_name: str | None = None
     teacher_name: str | None = None
+    overflow_hours: Hours | None = None  # hours beyond the course's remaining quota, charged per visit (fee)
+    fee_paid: float | None = None  # per-visit charge: paid so far
+    fee_state: Literal["paid", "partial", "unpaid"] | None = None
+
+
+class StudentPageOut(BaseModel):
+    items: list["StudentOut"]
+    total: int
+    page: int
+    page_size: int
 
 
 class ScanOut(BaseModel):
@@ -659,7 +669,8 @@ class PaymentIn(BaseModel):
 class PaymentOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
-    enrollment_id: int
+    enrollment_id: int | None = None
+    attendance_id: int | None = None  # a per-visit charge
     amount: Money
     paid_at: UTCDateTime
     method: str | None
@@ -689,6 +700,31 @@ class CoverageOut(BaseModel):
     prepaid_units: float  # paid for but not used yet
 
 
+class VisitChargeOut(BaseModel):
+    """A per-visit charge: a pay-per-visit check-in, or the hours of a course check-in beyond the course."""
+    attendance_id: int
+    student_id: int
+    date: date
+    course_name: str | None = None  # set for overflow of a course check-in
+    hours: float | None = None
+    overflow_hours: float | None = None
+    fee: float
+    paid: float
+    outstanding: float
+    state: Literal["paid", "partial", "unpaid"]
+    last_paid_at: datetime | None = None
+
+
+class VisitPaidIn(BaseModel):
+    paid: bool
+    method: Literal["cash", "transfer", "other"] | None = None
+
+
+class VisitPaymentsOut(BaseModel):
+    charge: VisitChargeOut
+    payments: list["PaymentOut"]
+
+
 class PaymentBoardRow(BaseModel):
     """Payments page: one student and the money side of their courses."""
     student_id: int
@@ -702,8 +738,9 @@ class PaymentBoardRow(BaseModel):
     uncovered_value: float  # classes taken but not paid
     last_paid_at: datetime | None = None
     state: Literal["paid", "partial", "unpaid"]
-    studied_today_unpaid: bool = False  # came today on a course that is not paid for
+    studied_today_unpaid: bool = False  # came today on a course / visit that is not paid for
     packages: list["EnrollmentOut"]
+    visits: list[VisitChargeOut] = []
 
 
 class OutstandingOut(BaseModel):
@@ -713,6 +750,7 @@ class OutstandingOut(BaseModel):
     outstanding: float  # still to pay on packages
     uncovered_value: float  # value of classes already taken but not paid
     packages: list[EnrollmentOut]
+    visits: list[VisitChargeOut] = []  # unpaid per-visit charges (included in outstanding)
 
 
 

@@ -2,12 +2,12 @@
 
 Cash for a range of Bangkok dates:
 - payment = payments (full or installments) not voided, dated by the Bangkok date of paid_at
-- fee     = attendance.fee of visits without a package, dated by attend_date
+- fee     = money received for per-visit charges (payments linked to a check-in), dated by paid_at
 - refund  = quota_ledger rows with reason 'refund' and an amount, dated by created_at (negative)
 
 Earned (value of classes actually taken), by attend_date:
 - package units used x unit price (price / quota_total), net of corrections
-- plus pay-per-visit fees
+- plus per-visit charges (pay-per-visit fees and hours beyond a course), by attend_date, paid or not
 Profit = earned - teacher pay of the same days; profit per hour = profit / hours taught.
 
 Teacher pay (Phase 7: from check-ins, not from the timetable), counting only days up to today:
@@ -109,20 +109,21 @@ class ReportService:
                 acc.count += 1 if count else 0
 
         # cash
-        for p, enr, st, course, teacher_id in self.reports.payments_between(t_from, t_to):
-            d, tname = local_date(p.paid_at), teachers.get(teacher_id)
+        for p, enr, st, course, _ in self.reports.payments_between(t_from, t_to):
+            d, tname = local_date(p.paid_at), None  # a course is not tied to a teacher
             lines.append(RevenueLine(date=d, kind="payment", amount=money(p.amount), student_id=st.id, student_code=st.student_code,
                                      nickname=st.nickname, course_name=course.name, teacher_name=tname, ref_id=p.id, note=p.note))
             add(d, course.name, tname, "payments", Decimal(p.amount), True)
-        for rec, st in self.reports.visit_fees(start, end):
-            tname = teachers.get(rec.teacher_id)
-            lines.append(RevenueLine(date=rec.attend_date, kind="fee", amount=money(rec.fee), student_id=st.id,
+        for p, rec, st in self.reports.visit_payments_between(t_from, t_to):
+            d, tname = local_date(p.paid_at), teachers.get(rec.teacher_id)
+            lines.append(RevenueLine(date=d, kind="fee", amount=money(p.amount), student_id=st.id,
                                      student_code=st.student_code, nickname=st.nickname, course_name=None,
-                                     teacher_name=tname, ref_id=rec.id, note=rec.note))
-            add(rec.attend_date, None, tname, "fees", Decimal(rec.fee), True)
-            add(rec.attend_date, None, tname, "earned", Decimal(rec.fee))  # a paid visit is earned the same day
-        for row, enr, st, course, teacher_id in self.reports.refunds(t_from, t_to):
-            d, tname = local_date(row.created_at), teachers.get(teacher_id)
+                                     teacher_name=tname, ref_id=p.id, note=p.note or rec.note))
+            add(d, None, tname, "fees", Decimal(p.amount), True)
+        for rec, st, _course in self.reports.visit_fees(start, end):
+            add(rec.attend_date, None, teachers.get(rec.teacher_id), "earned", Decimal(rec.fee))  # earned the day of the visit
+        for row, enr, st, course, _ in self.reports.refunds(t_from, t_to):
+            d, tname = local_date(row.created_at), None
             lines.append(RevenueLine(date=d, kind="refund", amount=-money(row.amount), student_id=st.id,
                                      student_code=st.student_code, nickname=st.nickname, course_name=course.name,
                                      teacher_name=tname, ref_id=row.id, note=row.note))
@@ -132,7 +133,7 @@ class ReportService:
         # earned: units used x unit price
         for rec, enr, course, st, units in self.reports.earned_rows(start, end):
             value = units * unit_price(enr.price, enr.quota_total)
-            add(rec.attend_date, course.name, teachers.get(rec.teacher_id or course.teacher_id), "earned", value)
+            add(rec.attend_date, course.name, teachers.get(rec.teacher_id), "earned", value)
 
         # teacher pay + hours taught for the same days (up to today)
         until = min(end, local_date(now))
@@ -189,14 +190,16 @@ class ReportService:
                 out[row["attendance_id"]] = row["state"]
         return out
 
-    def checkins(self, start: date, end: date, q: str | None = None) -> CheckinReportOut:
+    def checkins(self, start: date, end: date, q: str | None = None, student: str | None = None) -> CheckinReportOut:
         """One row per check-in that earned money in the range (package use or pay-per-visit fee)."""
         self._check_range(start, end)
         teachers = self.reports.teacher_names()
         earned = self.reports.earned_rows(start, end)
         states = self._coverage_states({enr.id for _, enr, _, _, _ in earned})
         rows: list[CheckinRow] = []
+        names: dict[int, str] = {}
         for rec, enr, course, st, units in earned:
+            names[st.id] = f"{st.first_name} {st.last_name or ''}"
             rows.append(CheckinRow(
                 attendance_id=rec.id, date=rec.attend_date, student_id=st.id, student_code=st.student_code,
                 nickname=st.nickname, course_name=course.name, kind="package",
@@ -205,15 +208,22 @@ class ReportService:
                 units=float(units), unit=course.quota_unit, amount=money(units * unit_price(enr.price, enr.quota_total)),
                 pay_state=states.get(rec.id, "paid"),
             ))
-        for rec, st in self.reports.visit_fees(start, end):
+        visits = self.reports.visit_fees(start, end)
+        vpaid = self.payments.visit_paid_totals({r.id for r, _, _ in visits}) if self.payments else {}
+        for rec, st, course_name in visits:
+            names[st.id] = f"{st.first_name} {st.last_name or ''}"
+            got, fee = vpaid.get(rec.id, ZERO), Decimal(rec.fee)
             rows.append(CheckinRow(
                 attendance_id=rec.id, date=rec.attend_date, student_id=st.id, student_code=st.student_code,
-                nickname=st.nickname, course_name=NO_COURSE, kind="visit",
+                nickname=st.nickname, course_name=f"{course_name} (เกินคอร์ส)" if course_name else NO_COURSE, kind="visit",
                 teacher_name=teachers.get(rec.teacher_id),
-                hours=float(rec.billable_hours) if rec.billable_hours is not None else None,
-                units=0, unit=None, amount=money(rec.fee), pay_state="paid",
+                hours=float(rec.overflow_hours if rec.overflow_hours is not None else rec.billable_hours)
+                if (rec.overflow_hours is not None or rec.billable_hours is not None) else None,
+                units=0, unit=None, amount=money(fee),
+                pay_state="paid" if got >= fee else ("partial" if got > 0 else "unpaid"),
             ))
-        rows = [r for r in rows if matches(q, r.nickname, r.student_code, r.course_name, r.teacher_name)]
+        rows = [r for r in rows if matches(q, r.nickname, r.student_code, r.course_name, r.teacher_name)
+                and matches(student, r.nickname, r.student_code, names.get(r.student_id))]
         rows.sort(key=lambda r: (r.date, r.nickname, r.attendance_id))
         return CheckinReportOut(
             start=start, end=end, rows=rows, total=money(sum((Decimal(str(r.amount)) for r in rows), ZERO)),

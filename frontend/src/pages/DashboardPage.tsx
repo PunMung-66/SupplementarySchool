@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, ClipboardEdit, Pencil, Trash2, X } from "lucide-react";
 import { Link } from "react-router-dom";
-import { api, baht, fmtQuota, STATUS_LABEL, type MissingFee, type MoneySummary, type Outstanding, type Attendance, type CourseBoardRow, type DayDetail, type Enrollment, type MonthSummary, type Student, type StudentMonth, type Teacher } from "@/lib/api";
+import { api, baht, fmtQuota, STATUS_LABEL, type MissingFee, type Outstanding, type Attendance, type CourseBoardRow, type DayDetail, type Enrollment, type MonthSummary, type Student, type StudentMonth, type Teacher } from "@/lib/api";
 import { CourseAssign, useUsableCourses } from "@/components/CourseAssign";
 import { useFeedback } from "@/components/feedback";
 import { StatusDot } from "@/components/StatusDot";
@@ -16,7 +16,6 @@ import { Table, TBody, THead, Td, Th } from "@/components/ui/table";
 import { confirmDelete, deleteAttendance, EditAttendanceDialog, ManualCheckinDialog } from "@/components/AttendanceDialogs";
 import { SearchBox } from "@/components/SearchBox";
 import { Input } from "@/components/ui/input";
-import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 
 export default function DashboardPage() {
@@ -29,11 +28,16 @@ export default function DashboardPage() {
   const [studentId, setStudentId] = useState<number | null>(null);
   const [studentMonth, setStudentMonth] = useState<StudentMonth | null>(null);
   const [forgotten, setForgotten] = useState<Attendance[]>([]);
-  const [alerts, setAlerts] = useState<Enrollment[]>([]);
+  /** null = not checked yet: the list is loaded only when staff press "Check" */
+  const [alerts, setAlerts] = useState<Enrollment[] | null>(null);
+  const [alertsBusy, setAlertsBusy] = useState(false);
+  const checkAlerts = useCallback(async () => {
+    setAlertsBusy(true);
+    try { setAlerts(await api<Enrollment[]>("/api/enrollments/alerts")); } finally { setAlertsBusy(false); }
+  }, []);
   const [editing, setEditing] = useState<Attendance | null>(null);
   const [manual, setManual] = useState(false);
   const [missingFees, setMissingFees] = useState<MissingFee[]>([]);
-  const [money, setMoney] = useState<MoneySummary | null>(null);
   const [owing, setOwing] = useState<Outstanding[]>([]);
   const [dayQ, setDayQ] = useState("");
   /** "" = all, a course id, "0" = pay per visit, "-1" = course not chosen yet */
@@ -41,33 +45,28 @@ export default function DashboardPage() {
   const [board, setBoard] = useState<CourseBoardRow[]>([]);
   const [unassigned, setUnassigned] = useState<Attendance[]>([]);
   const onDaySearch = useCallback((v: string) => setDayQ(v), []);
-  const { user } = useAuth();
-  const isAdmin = user?.role === "admin";
   const teachers = useTeachers();
   const { toast } = useFeedback();
   const unassignedCount = useUnassignedCount();
 
   const reload = useCallback(async () => {
     const cf: Record<string, string> = courseF ? { course_id: courseF } : {};
-    const [m, d, f, a, b, u] = await Promise.all([
+    const [m, d, f, b, u] = await Promise.all([
       api<MonthSummary>(`/api/dashboard/month?${new URLSearchParams({ year: String(ym.y), month: String(ym.m), ...cf })}`),
       api<DayDetail>(`/api/dashboard/day?${new URLSearchParams({ day: selectedDay, ...(dayQ ? { q: dayQ } : {}), ...cf })}`),
       api<Attendance[]>("/api/attendance/forgotten-checkouts"),
-      api<Enrollment[]>("/api/enrollments/alerts"),
       api<CourseBoardRow[]>(`/api/dashboard/courses?day=${today}`),
       api<Attendance[]>("/api/attendance/unassigned"),
     ]);
     setBoard(b);
     setUnassigned(u);
-    setAlerts(a);
     setMonth(m);
     setDay(d);
     setForgotten(f);
     setMissingFees(await api<MissingFee[]>("/api/attendance/missing-fees"));
     setOwing(await api<Outstanding[]>("/api/payments/outstanding"));
-    if (isAdmin) setMoney(await api<MoneySummary>(`/api/reports/summary?year=${ym.y}&month=${ym.m}`));
     setStudentMonth(studentId ? await api<StudentMonth>(`/api/dashboard/student/${studentId}?year=${ym.y}&month=${ym.m}`) : null);
-  }, [ym, selectedDay, studentId, isAdmin, dayQ, courseF, today]);
+  }, [ym, selectedDay, studentId, dayQ, courseF, today]);
 
   const remove = useCallback(async (r: Attendance) => {
     if (!(await confirmDelete(r))) return;
@@ -127,20 +126,6 @@ export default function DashboardPage() {
         <StatCard label={`Check-ins in ${THAI_MONTHS[ym.m - 1]}`} value={month?.total_present ?? 0} />
         <StatCard label="Forgot to check out" value={forgotten.length} warn={forgotten.length > 0} />
       </div>
-
-      {isAdmin && money && (
-        <Card className="border-emerald-200 bg-emerald-50/50">
-          <CardContent className="flex flex-wrap items-center gap-x-8 gap-y-2 p-4 text-sm">
-            <div className="font-semibold">Money · {THAI_MONTHS[ym.m - 1]}</div>
-            <div>Cash in <b className="text-lg">{baht(money.net)} ฿</b></div>
-            <div>Revenue <b>{baht(money.earned)}</b></div>
-            <div>Teacher pay <b>{baht(money.teacher_pay)}</b></div>
-            <div>Net <b className={cn("text-lg", money.profit < 0 && "text-red-600")}>{baht(money.profit)} ฿</b></div>
-            {money.outstanding > 0 && <div>Outstanding <b className="text-red-600">{baht(money.outstanding)} ฿</b></div>}
-            <Link to="/reports/courses" className="ml-auto text-primary hover:underline">Reports →</Link>
-          </CardContent>
-        </Card>
-      )}
 
       {unassigned.length > 0 && (
         <Card className="border-amber-400">
@@ -240,9 +225,18 @@ export default function DashboardPage() {
         </Card>
       )}
 
-      {alerts.length > 0 && (
-        <Card className="border-amber-300">
-          <CardHeader><CardTitle className="text-amber-700">Courses running low / used up / expired</CardTitle></CardHeader>
+      <Card className="border-amber-300">
+        <CardHeader>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle className="text-amber-700">Courses running low / used up / expired{alerts && ` (${alerts.length})`}</CardTitle>
+            <Button size="sm" variant="outline" disabled={alertsBusy} onClick={() => void checkAlerts()}>
+              {alerts ? "Refresh" : "Check"}
+            </Button>
+          </div>
+          {!alerts && <div className="text-sm text-muted-foreground">กด Check เมื่ออยากดูว่าคอร์สของใครใกล้หมด หมดแล้ว หรือหมดอายุ</div>}
+          {alerts && !alerts.length && <div className="text-sm text-muted-foreground">ไม่มีคอร์สที่ใกล้หมด 🎉</div>}
+        </CardHeader>
+        {alerts && alerts.length > 0 && (
           <CardContent className="p-0">
             <Table>
               <THead><tr><Th>Student</Th><Th>Course</Th><Th>Status</Th></tr></THead>
@@ -260,8 +254,8 @@ export default function DashboardPage() {
               </TBody>
             </Table>
           </CardContent>
-        </Card>
-      )}
+        )}
+      </Card>
 
       {editing && <EditAttendanceDialog record={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void reload(); }} />}
       {manual && <ManualCheckinDialog defaultDate={selectedDay} onClose={() => setManual(false)} onSaved={() => { setManual(false); void reload(); }} />}
@@ -288,7 +282,7 @@ function CourseBoard({ rows, selected, onPick }: { rows: CourseBoardRow[]; selec
       <CardContent className="p-0">
         <Table>
           <THead>
-            <tr><Th>Course</Th><Th>Teacher</Th><Th className="text-right">Active students</Th><Th className="text-right">Today</Th>
+            <tr><Th>Course</Th><Th className="text-right">Active students</Th><Th className="text-right">Today</Th>
               <Th className="text-right">This month</Th><Th className="text-right">Hours (month)</Th><Th>Needs attention</Th></tr>
           </THead>
           <TBody>
@@ -297,7 +291,6 @@ function CourseBoard({ rows, selected, onPick }: { rows: CourseBoardRow[]; selec
               return (
                 <tr key={id} onClick={() => onPick(id)} className={cn("cursor-pointer hover:bg-muted", selected === id && "bg-primary/10")}>
                   <Td className="font-semibold">{c.course_name}</Td>
-                  <Td>{c.teacher_name ?? "-"}</Td>
                   <Td className="text-right">{c.course_id ? c.active_students : "-"}</Td>
                   <Td className="text-right font-bold">{c.checkins_today}</Td>
                   <Td className="text-right">{c.checkins_month}</Td>
@@ -363,6 +356,25 @@ function RecordsTable({ records, teachers, onEdit, onDelete, onChanged, showDate
 }
 
 /** Unassigned: the picker right in the row. Assigned: course + remaining, "Change" opens the picker. */
+/** Per-visit charge of a check-in (pay-per-visit, or hours beyond the course): tick when the money is received. */
+function VisitPaidTick({ r, onChanged }: { r: Attendance; onChanged: () => void }) {
+  const { toast } = useFeedback();
+  const [busy, setBusy] = useState(false);
+  async function set(paid: boolean) {
+    setBusy(true);
+    try { await api(`/api/attendance/${r.id}/paid`, { method: "PUT", json: { paid } }); onChanged(); }
+    catch (e) { toast((e as Error).message, "error"); }
+    finally { setBusy(false); }
+  }
+  return (
+    <label className="mt-0.5 flex items-center gap-1.5 whitespace-nowrap" title="ค่าเรียนรายครั้ง · ติ๊กเมื่อได้รับเงิน (ยังไม่จ่ายทั้งหมดดูได้ที่หน้า Payments)">
+      <input type="checkbox" checked={r.fee_state === "paid"} disabled={busy} onChange={(e) => void set(e.target.checked)} />
+      {r.overflow_hours != null && !r.pay_per_visit ? <span className="text-amber-700">เกินคอร์ส {r.overflow_hours} ชม. · </span> : null}
+      {baht(r.fee!)} ฿ {r.fee_state === "paid" ? "Paid" : r.fee_state === "partial" ? `(จ่ายแล้ว ${baht(r.fee_paid ?? 0)})` : <span className="font-medium text-red-600">ยังไม่จ่าย</span>}
+    </label>
+  );
+}
+
 function CourseCell({ r, teachers, onChanged }: { r: Attendance; teachers: Teacher[]; onChanged: () => void }) {
   const [open, setOpen] = useState(false);
   const show = r.status === "present" && (r.unassigned || open);
@@ -381,14 +393,15 @@ function CourseCell({ r, teachers, onChanged }: { r: Attendance; teachers: Teach
     <div className="flex items-start gap-2">
       <div>
         {r.pay_per_visit ? (
-          <div>รายครั้ง{r.fee != null ? ` · ${baht(r.fee)} ฿` : ""}</div>
+          <div>รายครั้ง{r.fee == null ? " · คิดเงินตอนสแกนออก" : ""}</div>
         ) : (
           <>
             <div>{r.course_name}</div>
             <div className={r.quota_status === "active" ? "text-muted-foreground" : "font-medium text-amber-700"}>เหลือ {fmtQuota(r.quota_remaining, r.quota_unit)}</div>
           </>
         )}
-        <div className="text-muted-foreground">{r.teacher_name ? `ครู${r.teacher_name}` : "ยังไม่ระบุครู"}</div>
+        <div className="text-muted-foreground">{r.teacher_name ? `ครู${r.teacher_name}` : "School (ไม่มีค่าสอน)"}</div>
+        {r.fee != null && r.fee > 0 && <VisitPaidTick r={r} onChanged={onChanged} />}
       </div>
       <button type="button" className="text-primary hover:underline" onClick={() => setOpen(true)}>Change</button>
     </div>

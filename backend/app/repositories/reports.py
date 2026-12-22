@@ -28,15 +28,29 @@ class ReportRepository(BaseRepository[TeacherPayAdjustment]):
         )
         return list(self.session.exec(stmt).all())
 
-    def visit_fees(self, start: date, end: date) -> list[tuple[Attendance, Student]]:
-        """Pay-per-visit fees (no package) with attend_date in [start, end]."""
+    def visit_fees(self, start: date, end: date) -> list[tuple[Attendance, Student, str | None]]:
+        """Per-visit charges with attend_date in [start, end]: pay-per-visit fees and the overflow part
+        of course check-ins (then with the course name)."""
         stmt = (
-            select(Attendance, Student)
+            select(Attendance, Student, Course.name)
             .join(Student, Student.id == Attendance.student_id)
+            .join(Enrollment, Enrollment.id == Attendance.enrollment_id, isouter=True)
+            .join(Course, Course.id == Enrollment.course_id, isouter=True)
             .where(Attendance.attend_date >= start, Attendance.attend_date <= end,
-                   col(Attendance.enrollment_id).is_(None), col(Attendance.pay_per_visit).is_(True),
-                   col(Attendance.fee).is_not(None))
+                   Attendance.status == AttendanceStatus.present.value,
+                   col(Attendance.fee).is_not(None), Attendance.fee > 0)
             .order_by(Attendance.attend_date, Attendance.id)
+        )
+        return list(self.session.exec(stmt).all())
+
+    def visit_payments_between(self, start: datetime, end: datetime) -> list[tuple[Payment, Attendance, Student]]:
+        """Money received for per-visit charges, by paid_at in [start, end)."""
+        stmt = (
+            select(Payment, Attendance, Student)
+            .join(Attendance, Attendance.id == Payment.attendance_id)
+            .join(Student, Student.id == Attendance.student_id)
+            .where(Payment.paid_at >= start, Payment.paid_at < end, col(Payment.voided_at).is_(None))
+            .order_by(Payment.paid_at, Payment.id)
         )
         return list(self.session.exec(stmt).all())
 

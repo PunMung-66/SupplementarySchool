@@ -63,8 +63,10 @@ def test_revenue_sales_fees_refunds_and_bangkok_boundaries(client, clock, make_s
     e = sell(s["id"], math["id"], price=2800)
     clock.set(2026, 12, 21, 3, 0)
     # pay-per-visit with a fee, and one not checked out yet (no hours -> no fee -> in the to-do list)
-    client.post("/api/attendance", json={"student_id": s["id"], "attend_date": "2026-12-05", "no_package": True,
-                                         "fee": 350, "check_in_at": "2026-12-05T10:00", "check_out_at": "2026-12-05T12:00"})
+    visit = client.post("/api/attendance", json={"student_id": s["id"], "attend_date": "2026-12-05", "no_package": True,
+                                         "fee": 350, "check_in_at": "2026-12-05T10:00", "check_out_at": "2026-12-05T12:00"}).json()
+    # a per-visit charge is cash only once paid (here: paid on the day)
+    assert client.post(f"/api/attendance/{visit['id']}/payments", json={"amount": 350, "paid_at": "2026-12-05T12:00"}).status_code == 201
     client.post("/api/attendance", json={"student_id": s["id"], "attend_date": "2026-12-06", "no_package": True,
                                          "check_in_at": "2026-12-06T10:00"})
     r = client.post(f"/api/enrollments/{e['id']}/adjust", json={"delta": -2, "kind": "refund", "amount": 560, "note": "ย้ายบ้าน"})
@@ -79,7 +81,7 @@ def test_revenue_sales_fees_refunds_and_bangkok_boundaries(client, clock, make_s
     day1 = next(d for d in dec["by_day"] if d["key"] == "2026-12-01")
     assert day1["payments"] == 2800
     by_teacher = {g["key"]: g for g in dec["by_teacher"]}
-    assert by_teacher["หมวย"]["net"] == 2240 and by_teacher["ไม่ระบุครู"]["fees"] == 350
+    assert by_teacher["ไม่ระบุครู"]["net"] == 2590  # course money is not tied to a teacher
     by_course = {g["key"]: g["net"] for g in dec["by_course"]}
     assert by_course["คณิต"] == 2240
     one_day = revenue(client, "2026-12-05", "2026-12-05")
@@ -108,8 +110,8 @@ def test_pay_per_checkin_hour_vs_session_and_substitute(client, clock, teacher, 
     for st in (a, b):
         sell(st["id"], course["id"])
     clock.set(2026, 12, 21, 9, 0)  # 16:00 Bangkok
-    for st in (a, b):  # a group of two, 2 h
-        client.post("/api/scan", json={"student_id": st["id"]})
+    for st in (a, b):  # a group of two, 2 h; staff pick the teacher at check-in
+        client.post("/api/scan", json={"student_id": st["id"], "teacher_id": hourly["id"]})
     clock.advance(hours=2)
     for st in (a, b):
         client.post("/api/scan", json={"student_id": st["id"]})
@@ -156,7 +158,7 @@ def test_teacher_can_be_changed_on_a_checkin(client, clock, teacher, make_course
     s = make_student()
     sell(s["id"], course["id"])
     clock.set(2026, 12, 21, 9, 0)
-    a = client.post("/api/scan", json={"student_id": s["id"]}).json()["attendance"]
+    a = client.post("/api/scan", json={"student_id": s["id"], "teacher_id": t1["id"]}).json()["attendance"]
     assert a["teacher_name"] == "หมวย"
     r = client.patch(f"/api/attendance/{a['id']}", json={"teacher_id": t2["id"]})
     assert r.status_code == 200 and r.json()["teacher_name"] == "Ben"
@@ -209,3 +211,17 @@ def test_summary(client, make_student, make_course, sell):
     sell(make_student()["id"], make_course(price=1500)["id"])
     r = client.get("/api/reports/summary", params={"year": 2026, "month": 12}).json()
     assert r["net"] == 1500 and r["teacher_pay"] == 0
+
+
+def test_no_teacher_means_the_school_teaches(client, clock, teacher, make_course, make_student, sell):
+    t = teacher("Ben", pay_type="hour", pay_rate=400)
+    s = make_student()
+    sell(s["id"], make_course(teacher_id=t["id"])["id"])  # a course's old usual teacher is not used any more
+    clock.set(2026, 12, 21, 9, 0)
+    rec = client.post("/api/scan", json={"student_id": s["id"]}).json()["attendance"]
+    assert rec["teacher_id"] is None
+    clock.advance(hours=2)
+    client.post("/api/scan", json={"student_id": s["id"]})
+    assert pay(client)["Ben"]["total"] == 0
+    rev = client.get("/api/reports/revenue", params={"start": "2026-12-21", "end": "2026-12-21"}).json()
+    assert rev["teacher_pay"] == 0 and rev["profit"] == rev["earned"] > 0  # the profit stays with the school

@@ -2,7 +2,7 @@ from datetime import date
 
 from sqlmodel import col, select, update, delete
 
-from ..models import Attendance, AttendanceEdit, AttendanceStatus, Enrollment, QuotaLedger, StaffUser
+from ..models import Attendance, AttendanceEdit, AttendanceStatus, Enrollment, Payment, QuotaLedger, StaffUser
 from .base import BaseRepository
 
 
@@ -87,6 +87,8 @@ class AttendanceRepository(BaseRepository[Attendance]):
         """Delete one attendance row and unlink everything that points at it, then commit."""
         s = self.session
         s.exec(update(QuotaLedger).where(QuotaLedger.attendance_id == rec.id).values(attendance_id=None))
+        # only voided per-visit payments can be left (the service refuses otherwise): keep them, unlinked
+        s.exec(update(Payment).where(Payment.attendance_id == rec.id).values(attendance_id=None))
         s.exec(update(Attendance).where(Attendance.makeup_for_id == rec.id).values(makeup_for_id=None))
         s.exec(delete(AttendanceEdit).where(AttendanceEdit.attendance_id == rec.id))
         s.delete(rec)

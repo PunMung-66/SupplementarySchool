@@ -31,6 +31,35 @@ class PaymentRepository(BaseRepository[Payment]):
         ).all()
         return {(s, e) for s, e in rows}
 
+    def visit_paid_totals(self, attendance_ids: set[int]) -> dict[int, Decimal]:
+        """Paid (not voided) per per-visit charge (check-in)."""
+        if not attendance_ids:
+            return {}
+        rows = self.session.exec(
+            select(Payment.attendance_id, func.sum(Payment.amount))
+            .where(col(Payment.attendance_id).in_(attendance_ids), col(Payment.voided_at).is_(None))
+            .group_by(Payment.attendance_id)
+        ).all()
+        return {aid: Decimal(str(total or 0)) for aid, total in rows}
+
+    def payments_for_attendances(self, attendance_ids: set[int]) -> list[Payment]:
+        if not attendance_ids:
+            return []
+        return list(self.session.exec(select(Payment).where(col(Payment.attendance_id).in_(attendance_ids))).all())
+
+    def for_attendance(self, attendance_id: int) -> list[Payment]:
+        return list(self.session.exec(
+            select(Payment).where(Payment.attendance_id == attendance_id).order_by(Payment.paid_at, Payment.id)
+        ).all())
+
+    def visit_charges(self, student_id: int | None = None) -> list[Attendance]:
+        """Check-ins with a per-visit charge (pay-per-visit fee or the overflow part of a course check-in)."""
+        stmt = select(Attendance).where(col(Attendance.fee).is_not(None), Attendance.fee > 0,
+                                        Attendance.status == "present")
+        if student_id is not None:
+            stmt = stmt.where(Attendance.student_id == student_id)
+        return list(self.session.exec(stmt.order_by(Attendance.attend_date, Attendance.id)).all())
+
     def for_enrollment(self, enrollment_id: int) -> list[Payment]:
         return list(self.session.exec(
             select(Payment).where(Payment.enrollment_id == enrollment_id).order_by(Payment.paid_at, Payment.id)

@@ -53,7 +53,7 @@ def test_report_tables(client, clock, teacher, make_class, make_course, make_stu
     sell(b["id"], c["id"], paid_now=0)
     clock.set(2026, 12, 21, 9, 0)  # Monday 16:00
     for s in (a, b):
-        client.post("/api/scan", json={"student_id": s["id"]})
+        client.post("/api/scan", json={"student_id": s["id"], "teacher_id": t["id"]})
     clock.advance(hours=2)
     for s in (a, b):
         client.post("/api/scan", json={"student_id": s["id"]})
@@ -62,15 +62,16 @@ def test_report_tables(client, clock, teacher, make_class, make_course, make_stu
     rng = {"start": "2026-12-01", "end": "2026-12-31"}
     rep = client.get("/api/reports/checkins", params=rng).json()
     assert [(r["nickname"], r["kind"], r["amount"], r["pay_state"]) for r in rep["rows"]] == [
-        ("เอญ่า", "visit", 250, "paid"), ("เหนือ", "package", 300, "unpaid"), ("เอญ่า", "package", 300, "paid")]
-    assert (rep["total"], rep["unpaid_total"]) == (850, 300)
+        ("เอญ่า", "visit", 250, "unpaid"), ("เหนือ", "package", 300, "unpaid"), ("เอญ่า", "package", 300, "paid")]
+    assert (rep["total"], rep["unpaid_total"]) == (850, 550)  # a per-visit charge is unpaid until paid
     assert len(client.get("/api/reports/checkins", params={**rng, "q": "เหนือ"}).json()["rows"]) == 1
+    assert {r["nickname"] for r in client.get("/api/reports/checkins", params={**rng, "student": "เอญ่า"}).json()["rows"]} == {"เอญ่า"}
     by = client.get("/api/reports/by-course", params=rng).json()
     math = next(r for r in by["rows"] if r["course"] == "คณิต")
     assert (math["students"], math["checkins"], math["hours"]) == (2, 2, 4)  # 2 students x 2 h, paid per student
     assert (math["earned"], math["teacher_pay"], math["net"]) == (600, 800, -200)
-    # the 20 Dec visit had no teacher given, so it took the teacher of her last check-in (Ben, 1 h)
-    assert (by["total"]["earned"], by["total"]["net"], by["total"]["students"]) == (850, -150, 2)
+    # the 20 Dec visit had no teacher given: the school taught it, no teacher pay
+    assert (by["total"]["earned"], by["total"]["net"], by["total"]["students"]) == (850, 50, 2)
     import io
     from openpyxl import load_workbook
     ws = load_workbook(io.BytesIO(client.get("/api/reports/checkins.xlsx", params=rng).content)).active
@@ -140,7 +141,7 @@ def test_dashboard_course_board_and_filter(client, clock, teacher, make_course, 
         client.post("/api/scan", json={"student_id": s["id"]})
     board = {r["course_name"]: r for r in client.get("/api/dashboard/courses").json()}
     assert (board["คณิต"]["active_students"], board["คณิต"]["checkins_today"], board["คณิต"]["low"],
-            board["คณิต"]["unpaid"], board["คณิต"]["teacher_name"]) == (1, 1, 1, 1, "หมวย")
+            board["คณิต"]["unpaid"], board["คณิต"]["teacher_name"]) == (1, 1, 1, 1, None)  # courses have no teacher
     assert board["อังกฤษ"]["checkins_month"] == 1
     day = client.get("/api/dashboard/day", params={"day": "2026-12-21", "course_id": math["id"]}).json()
     assert [r["student_nickname"] for r in day["records"]] == ["เอ"]

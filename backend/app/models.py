@@ -97,6 +97,8 @@ class Attendance(SQLModel, table=True):
     enrollment_id: int | None = Field(default=None, foreign_key="enrollments.id")
     # True = pay-per-visit (fee, no package). enrollment_id None and False = course not chosen yet ("ยังไม่ระบุคอร์ส")
     pay_per_visit: bool = Field(default=False)
+    # hours of a course check-in beyond what was left on the course: charged per visit (fee), course stays at 0
+    overflow_hours: Decimal | None = Field(default=None, sa_column=Column(Numeric(5, 2), nullable=True))
     makeup_for_id: int | None = Field(default=None, foreign_key="attendance.id")
     note: str | None = Field(default=None)
     created_by: int = Field(foreign_key="staff_users.id")
@@ -287,12 +289,15 @@ class PaymentMethod(str, Enum):
 
 
 class Payment(SQLModel, table=True):
-    """Money received for a package (full or an installment). Never deleted: voided with who/when/why."""
+    """Money received for a package (full or an installment) or for a per-visit charge.
+    Never deleted: voided with who/when/why."""
 
     __tablename__ = "payments"
 
     id: int | None = Field(default=None, primary_key=True)
-    enrollment_id: int = Field(foreign_key="enrollments.id", index=True)
+    # a payment is for a course package OR for a per-visit charge (one check-in's fee)
+    enrollment_id: int | None = Field(default=None, foreign_key="enrollments.id", index=True)
+    attendance_id: int | None = Field(default=None, foreign_key="attendance.id", index=True)
     amount: Decimal = Field(sa_column=Column(Numeric(10, 2), nullable=False))
     paid_at: datetime = Field(index=True)
     method: str | None = Field(default=None, max_length=16)  # PaymentMethod

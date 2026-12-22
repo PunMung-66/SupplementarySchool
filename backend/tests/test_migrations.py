@@ -86,7 +86,9 @@ def test_upgrade_preserves_existing_rows(tmp_path):
         rows = c.execute(text("SELECT id, enrollment_id, makeup_for_id, status FROM attendance ORDER BY id")).all()
         assert [tuple(r) for r in rows] == [(1, 1, None, "leave"), (2, 1, 1, "present")]
         assert c.execute(text("SELECT COUNT(*) FROM attendance_edits")).scalar() == 1
-        assert c.execute(text("SELECT COUNT(*) FROM quota_ledger")).scalar() == 1
+        # 2: the old row + 0009 giving back the use beyond the package (this data has no purchase row, so it was below 0)
+        assert c.execute(text("SELECT COUNT(*) FROM quota_ledger")).scalar() == 2
+        assert c.execute(text("SELECT SUM(delta) FROM quota_ledger WHERE enrollment_id = 1")).scalar() == 0
         assert c.execute(text("PRAGMA foreign_key_check")).all() == []
         # 0006: price_paid -> price, and the old package becomes one payment of its full price
         assert c.execute(text("SELECT price FROM enrollments WHERE id = 1")).scalar() == 3000

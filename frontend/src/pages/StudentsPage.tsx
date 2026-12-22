@@ -14,6 +14,8 @@ import { Table, TBody, THead, Td, Th } from "@/components/ui/table";
 import { StudentAvatar } from "@/components/StudentAvatar";
 import { StudentCardView } from "@/components/StudentCardView";
 
+const PAGE_SIZE = 20;
+
 export default function StudentsPage() {
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("active");
@@ -27,12 +29,17 @@ export default function StudentsPage() {
   }, []);
   const navigate = useNavigate();
 
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  useEffect(() => setPage(1), [q, status]);
   const load = useCallback(async () => {
-    const params = new URLSearchParams();
+    const params = new URLSearchParams({ page: String(page), page_size: String(PAGE_SIZE) });
     if (q) params.set("q", q);
     if (status) params.set("status", status);
-    setStudents(await api<Student[]>(`/api/students?${params}`));
-  }, [q, status]);
+    const r = await api<{ items: Student[]; total: number }>(`/api/students/page?${params}`);
+    setStudents(r.items);
+    setTotal(r.total);
+  }, [q, status, page]);
 
   useEffect(() => {
     const t = window.setTimeout(() => void load(), 250);
@@ -102,6 +109,7 @@ export default function StudentsPage() {
               {!students.length && <tr><Td colSpan={11} className="py-10 text-center text-muted-foreground">ไม่พบนักเรียน</Td></tr>}
             </TBody>
           </Table>
+          <Pager page={page} total={total} size={PAGE_SIZE} onPage={setPage} />
         </CardContent>
       </Card>
 
@@ -298,5 +306,27 @@ function PayBadge({ o }: { o: Outstanding | undefined }) {
       <StatusDot tone={partial ? "warning" : "danger"} label={partial ? "ผ่อนอยู่" : "ยังไม่จ่าย"} showLabel />
       <div className={cn("pl-4 font-mono text-[11px]", o.uncovered_value > 0 ? "text-red-600" : "text-muted-foreground")}>{baht(o.outstanding || o.uncovered_value)} ฿</div>
     </Link>
+  );
+}
+
+/** Previous / next and page numbers (with … for long lists). */
+function Pager({ page, total, size, onPage }: { page: number; total: number; size: number; onPage: (p: number) => void }) {
+  const pages = Math.max(1, Math.ceil(total / size));
+  const nums = [...new Set([1, page - 1, page, page + 1, pages])].filter((n) => n >= 1 && n <= pages).sort((a, b) => a - b);
+  const from = total ? (page - 1) * size + 1 : 0;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-3 py-2 text-sm">
+      <span className="text-muted-foreground">{from}–{Math.min(page * size, total)} of {total}</span>
+      <div className="flex items-center gap-1">
+        <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => onPage(page - 1)}>Previous</Button>
+        {nums.map((n, i) => (
+          <span key={n} className="flex items-center gap-1">
+            {i > 0 && n - nums[i - 1] > 1 && <span className="px-1 text-muted-foreground">…</span>}
+            <Button size="sm" variant={n === page ? "default" : "ghost"} aria-current={n === page ? "page" : undefined} onClick={() => onPage(n)}>{n}</Button>
+          </span>
+        ))}
+        <Button size="sm" variant="outline" disabled={page >= pages} onClick={() => onPage(page + 1)}>Next</Button>
+      </div>
+    </div>
   );
 }

@@ -13,12 +13,14 @@ export function useReportRange() {
   return { preset, setPreset, custom, setCustom, start, end };
 }
 
-export function ReportToolbar({ range, onSearch, excelUrl, searchPlaceholder }: {
+export function ReportToolbar({ range, onSearch, excelUrl, searchPlaceholder, before }: {
   range: ReturnType<typeof useReportRange>; onSearch: (q: string) => void; excelUrl: string; searchPlaceholder?: string;
+  before?: React.ReactNode;
 }) {
   const { preset, setPreset, custom, setCustom } = range;
   return (
     <div className="no-print flex flex-wrap items-center gap-2">
+      {before}
       <SearchBox onSearch={onSearch} placeholder={searchPlaceholder} />
       <Select value={preset} onChange={(e) => setPreset(e.target.value as RangePreset)} className="w-36" aria-label="Date range">
         {Object.entries(RANGE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
