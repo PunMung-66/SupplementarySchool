@@ -24,6 +24,7 @@ from .security import COOKIE_NAME, decode_user_id
 from .services.attendance import AttendanceService
 from .services.auth import AuthService
 from .services.cards import CardService
+from .services.cleanup import CleanupService
 from .services.courses import CourseService
 from .services.dashboard import DashboardService
 from .services.photo_storage import PhotoStorage
@@ -177,6 +178,13 @@ def get_dashboard_service(att: AttendanceRepoDep, students: StudentRepoDep,
 
 
 DashboardServiceDep = Annotated[DashboardService, Depends(get_dashboard_service)]
+
+
+def get_cleanup_service(quota: QuotaServiceDep, payments: PaymentServiceDep, reports: ReportServiceDep) -> CleanupService:
+    return CleanupService(quota, payments, reports)
+
+
+CleanupServiceDep = Annotated[CleanupService, Depends(get_cleanup_service)]
 
 
 # ---------- auth ----------

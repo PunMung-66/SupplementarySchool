@@ -19,6 +19,10 @@ Teacher pay (Phase 7: from check-ins, not from the timetable), counting only day
   (`teacher_shares` / `pay_for_checkin`: a per-session teacher still gets one whole session). The earned value of
   the check-in is split between its teachers by time; time no teacher covers is the school's.
 - plus manual adjustments (bonus / deduction) that are not voided; in the revenue report only for whole months in range
+
+Deleted courses (Clean up, Phase 13): before a course is deleted, `facts` is worked out with and without its rows
+and the difference is kept in purged_totals, per day / course / teacher. Every report adds those rows back, so
+the totals of past months do not change; only the lines of single check-ins and payments are gone.
 """
 
 import calendar
@@ -47,6 +51,8 @@ CENT = Decimal("0.01")
 ZERO = Decimal(0)
 MAX_DAYS = 400
 NO_TEACHER = "ไม่ระบุครู"
+CASH_FIELDS = ("payments", "fees", "refunds")
+PURGED_NOTE = "สรุปจากคอร์สที่ลบแล้ว (Clean up)"
 NO_COURSE = "รายครั้ง (ไม่ระบุคอร์ส)"
 ADJ_COURSE = "ปรับค่าสอน (โบนัส/หัก)"
 
@@ -124,33 +130,29 @@ class ReportService:
         self.quota = quota
 
     # ---------- revenue / profit ----------
-    def revenue(self, start: date, end: date, now: datetime) -> RevenueOut:
-        if end < start or (end - start).days > MAX_DAYS:
-            raise Invalid("ช่วงวันที่ไม่ถูกต้อง")
+    def facts(self, start: date, end: date, now: datetime) -> tuple[list[RevenueLine], list[tuple]]:
+        """Every money figure of the days start..end as (day, course label, teacher id, field, amount, count),
+        plus the cash lines. The one place the reports' numbers come from (also what Clean up keeps)."""
         t_from, t_to = day_start(start), day_start(end + timedelta(days=1))
         teachers = self.reports.teacher_names()
         lines: list[RevenueLine] = []
-        by_day: dict[str, _Acc] = defaultdict(_Acc)
-        by_course: dict[str, _Acc] = defaultdict(_Acc)
-        by_teacher: dict[str, _Acc] = defaultdict(_Acc)
+        facts: list[tuple] = []
 
-        def add(day: date, course: str | None, teacher: str | None, field: str, amount: Decimal, count: bool = False):
-            for acc in (by_day[day.isoformat()], by_course[course or NO_COURSE], by_teacher[teacher or NO_TEACHER]):
-                acc.v[field] += amount
-                acc.count += 1 if count else 0
+        def add(day: date, course: str | None, tid: int | None, field: str, amount: Decimal, count: int = 0):
+            facts.append((day, course, tid, field, amount, count))
 
         # cash
         for p, enr, st, course, _ in self.reports.payments_between(t_from, t_to):
-            d, tname = local_date(p.paid_at), None  # a course is not tied to a teacher
+            d = local_date(p.paid_at)  # a course is not tied to a teacher
             lines.append(RevenueLine(date=d, kind="payment", amount=money(p.amount), student_id=st.id, student_code=st.student_code,
-                                     nickname=st.nickname, course_name=course.name, teacher_name=tname, ref_id=p.id, note=p.note))
-            add(d, course.name, tname, "payments", Decimal(p.amount), True)
+                                     nickname=st.nickname, course_name=course.name, teacher_name=None, ref_id=p.id, note=p.note))
+            add(d, course.name, None, "payments", Decimal(p.amount), 1)
         for p, rec, st in self.reports.visit_payments_between(t_from, t_to):
-            d, tname = local_date(p.paid_at), teachers.get(rec.teacher_id)
+            d = local_date(p.paid_at)
             lines.append(RevenueLine(date=d, kind="fee", amount=money(p.amount), student_id=st.id,
                                      student_code=st.student_code, nickname=st.nickname, course_name=None,
-                                     teacher_name=tname, ref_id=p.id, note=p.note or rec.note))
-            add(d, None, tname, "fees", Decimal(p.amount), True)
+                                     teacher_name=teachers.get(rec.teacher_id), ref_id=p.id, note=p.note or rec.note))
+            add(d, None, rec.teacher_id, "fees", Decimal(p.amount), 1)
         fee_rows = self.reports.visit_fees(start, end)
         earned = self.reports.earned_rows(start, end)
         parts = self.reports.teacher_parts({r.id for r, *_ in fee_rows} | {r.id for r, *_ in earned})
@@ -161,28 +163,56 @@ class ReportService:
             for i, (tid, frac) in enumerate(shares):
                 part = left if i == len(shares) - 1 else amount * frac
                 left -= part
-                add(rec.attend_date, course, teachers.get(tid), "earned", part)
+                add(rec.attend_date, course, tid, "earned", part)
 
-        for rec, st, _course in fee_rows:
+        for rec, st, course_name in fee_rows:
             add_split(rec, None, Decimal(rec.fee))  # earned the day of the visit
+            # "Revenue by course" labels it with the course whose hours it went beyond
+            add(rec.attend_date, f"{course_name} (เกินคอร์ส)" if course_name else NO_COURSE, None, "bc_earned",
+                Decimal(rec.fee), 1)
         for row, enr, st, course, _ in self.reports.refunds(t_from, t_to):
-            d, tname = local_date(row.created_at), None
+            d = local_date(row.created_at)
             lines.append(RevenueLine(date=d, kind="refund", amount=-money(row.amount), student_id=st.id,
                                      student_code=st.student_code, nickname=st.nickname, course_name=course.name,
-                                     teacher_name=tname, ref_id=row.id, note=row.note))
-            add(d, course.name, tname, "refunds", -Decimal(row.amount), True)
+                                     teacher_name=None, ref_id=row.id, note=row.note))
+            add(d, course.name, None, "refunds", -Decimal(row.amount), 1)
         lines.sort(key=lambda x: (x.date, x.kind, x.ref_id))
 
         # earned: units used x unit price
         for rec, enr, course, st, units in earned:
-            add_split(rec, course.name, units * unit_price(enr.price, enr.quota_total))
+            value = units * unit_price(enr.price, enr.quota_total)
+            add_split(rec, course.name, value)
+            add(rec.attend_date, course.name, None, "bc_earned", value, 1)
 
         # teacher pay + hours taught for the same days (up to today)
         until = min(end, local_date(now))
         for tid, ln in self._pay_lines(start, until):
             if ln.paid:
-                add(ln.date, ln.course_name, teachers.get(tid), "teacher_pay", Decimal(str(ln.amount)))
-                add(ln.date, ln.course_name, teachers.get(tid), "hours", Decimal(str(ln.hours)))
+                add(ln.date, ln.course_name, tid, "teacher_pay", Decimal(str(ln.amount)), 1)
+                add(ln.date, ln.course_name, tid, "hours", Decimal(str(ln.hours)))
+        return lines, facts
+
+    def revenue(self, start: date, end: date, now: datetime) -> RevenueOut:
+        if end < start or (end - start).days > MAX_DAYS:
+            raise Invalid("ช่วงวันที่ไม่ถูกต้อง")
+        teachers = self.reports.teacher_names()
+        by_day: dict[str, _Acc] = defaultdict(_Acc)
+        by_course: dict[str, _Acc] = defaultdict(_Acc)
+        by_teacher: dict[str, _Acc] = defaultdict(_Acc)
+
+        def add(day: date, course: str | None, teacher: str | None, field: str, amount: Decimal, count: bool = False):
+            for acc in (by_day[day.isoformat()], by_course[course or NO_COURSE], by_teacher[teacher or NO_TEACHER]):
+                acc.v[field] += amount
+                acc.count += 1 if count else 0
+
+        lines, facts = self.facts(start, end, now)
+        for day, course, tid, field, amount, _count in facts:
+            if not field.startswith("bc_"):
+                add(day, course, teachers.get(tid), field, amount, field in CASH_FIELDS)
+        for p in self.reports.purged_totals(start, end):  # deleted courses (Clean up)
+            if not p.field.startswith("bc_"):
+                add(p.day, p.course_name, teachers.get(p.teacher_id, p.teacher_name), p.field, Decimal(p.amount),
+                    p.field in CASH_FIELDS)
         # bonuses / deductions belong to a whole month: counted when the range covers that month
         y, m = start.year, start.month
         while (y, m) <= (end.year, end.month):
@@ -276,7 +306,7 @@ class ReportService:
         """One row per course: who came, value of classes taken, teacher pay for them, and what is left."""
         self._check_range(start, end)
         acc: dict[str, dict] = defaultdict(lambda: {"students": set(), "checkins": 0, "hours": ZERO,
-                                                    "earned": ZERO, "pay": ZERO})
+                                                    "earned": ZERO, "pay": ZERO, "gone": 0})
         for r in self.checkins(start, end).rows:
             a = acc[r.course_name]
             a["students"].add(r.student_id)
@@ -287,6 +317,21 @@ class ReportService:
                 a = acc[ln.course_name or NO_COURSE]
                 a["hours"] += Decimal(str(ln.hours))
                 a["pay"] += Decimal(str(ln.amount))
+        purges = self.reports.purges_by_id()
+        seen: set[tuple[int, str]] = set()
+        for p in self.reports.purged_totals(start, end):  # deleted courses (Clean up)
+            label = p.course_name or NO_COURSE
+            a = acc[label]
+            if p.field == "bc_earned":
+                a["earned"] += Decimal(p.amount)
+                a["checkins"] += p.count
+                if (p.purge_id, label) not in seen and p.purge_id in purges:
+                    seen.add((p.purge_id, label))
+                    a["gone"] += purges[p.purge_id].students
+            elif p.field == "teacher_pay":
+                a["pay"] += Decimal(p.amount)
+            elif p.field == "hours":
+                a["hours"] += Decimal(p.amount)
         y, m = start.year, start.month
         while (y, m) <= (end.year, end.month):  # bonuses / deductions: whole months only
             first, last = month_bounds(y, m)
@@ -297,11 +342,12 @@ class ReportService:
             y, m = (y + 1, 1) if m == 12 else (y, m + 1)
 
         def row(name: str, a: dict) -> CourseRevenueRow:
-            return CourseRevenueRow(course=name, students=len(a["students"]), checkins=a["checkins"],
+            return CourseRevenueRow(course=name, students=len(a["students"]) + a.get("gone", 0), checkins=a["checkins"],
                                     hours=money(a["hours"]), earned=money(a["earned"]), teacher_pay=money(a["pay"]),
                                     net=money(a["earned"] - a["pay"]))
         rows = sorted((row(k, a) for k, a in acc.items() if matches(q, k)), key=lambda r: (-r.earned, r.course))
         total = {"students": set().union(*(acc[r.course]["students"] for r in rows)) if rows else set(),
+                 "gone": sum(acc[r.course]["gone"] for r in rows),
                  "checkins": sum(r.checkins for r in rows),
                  "hours": sum((Decimal(str(r.hours)) for r in rows), ZERO),
                  "earned": sum((Decimal(str(r.earned)) for r in rows), ZERO),
@@ -348,6 +394,12 @@ class ReportService:
         lines: dict[int, list[PayLine]] = defaultdict(list)
         for tid, ln in self._pay_lines(first, until):
             lines[tid].append(ln)
+        gone = self._purged_pay(first, until)
+        for tid, ln, _ in gone:
+            lines[tid].append(ln)
+        gone_checkins: dict[int, int] = defaultdict(int)
+        for tid, _, n in gone:
+            gone_checkins[tid] += n
 
         adjustments = self.reports.adjustments(year, month)
         names = self.reports.user_names({a.created_by for a in adjustments} | {a.voided_by for a in adjustments if a.voided_by})
@@ -358,7 +410,7 @@ class ReportService:
         out = []
         for tid, t in teachers.items():
             ls = sorted(lines.get(tid, []), key=lambda x: (x.date, x.check_in or "", x.attendance_id))
-            paid_ls = [x for x in ls if x.paid]
+            paid_ls = [x for x in ls if x.paid and x.attendance_id > 0]
             adjs = adj_by_teacher.get(tid, [])
             if not t.is_active and not ls and not adjs:
                 continue
@@ -366,13 +418,39 @@ class ReportService:
             adj_total = sum((Decimal(str(a.amount)) for a in adjs if a.voided_at is None), ZERO)
             out.append(TeacherPayOut(
                 teacher_id=tid, name=t.name, pay_type=t.pay_type, pay_rate=money(t.pay_rate),
-                checkins=len(paid_ls), hours=float(sum((Decimal(str(x.hours)) for x in paid_ls), ZERO)),
+                checkins=len(paid_ls) + gone_checkins.get(tid, 0),
+                hours=float(sum((Decimal(str(x.hours)) for x in ls if x.paid), ZERO)),
                 base=money(base), adjustments_total=money(adj_total), total=money(base + adj_total),
                 lines=ls, adjustments=adjs,
             ))
         out.sort(key=lambda x: (-x.total, x.name))
         return PayReportOut(year=year, month=month, until=until, teachers=out,
                             total=money(sum((Decimal(str(x.total)) for x in out), ZERO)))
+
+    def _purged_pay(self, first: date, until: date) -> list[tuple[int, PayLine, int]]:
+        """Teacher pay of deleted courses in the days first..until: one summary line per teacher and course."""
+        if until < first:
+            return []
+        teachers = {t.id for t in self.teachers.list(archived=True)}
+        acc: dict[tuple[int, str], dict] = defaultdict(lambda: {"pay": ZERO, "hours": ZERO, "n": 0, "last": first})
+        for p in self.reports.purged_totals(first, until):
+            if p.teacher_id is None or p.teacher_id not in teachers or p.field not in ("teacher_pay", "hours"):
+                continue
+            a = acc[(p.teacher_id, p.course_name or NO_COURSE)]
+            if p.field == "teacher_pay":
+                a["pay"] += Decimal(p.amount)
+                a["n"] += p.count
+            else:
+                a["hours"] += Decimal(p.amount)
+            a["last"] = max(a["last"], p.day)
+        out = []
+        for i, ((tid, course), a) in enumerate(sorted(acc.items(), key=lambda kv: (kv[0][0], kv[0][1]))):
+            out.append((tid, PayLine(
+                date=a["last"], attendance_id=-(i + 1), student_id=0, student_code="", nickname="-",
+                course_name=course, check_in=None, check_out=None, hours=float(a["hours"]), amount=money(a["pay"]),
+                paid=True, note=f"{PURGED_NOTE} · {a['n']} ครั้ง",
+            ), a["n"]))
+        return out
 
     @staticmethod
     def _adj_out(a: TeacherPayAdjustment, names: dict[int, str]) -> PayAdjustmentOut:

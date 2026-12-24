@@ -611,6 +611,21 @@ Migration 0011 (runs by itself in Docker). Every existing course stays "make-up 
   open a small window to change the times or teachers first; a day still to come is refused. Phones: the Copy /
   Move buttons in the check-in lists.
 
+## Phase 13: Clean up (delete finished courses)
+
+- **Admin → Clean up** lists every course: how many students finished and paid in full, and who still holds it and
+  why (still studying, money owed, not checked out). "Finished" = End course, used up, or expired.
+- A course can be deleted only when every student's course of it is finished and fully paid (or it has no
+  students). Several at once: tick them, **Download Excel** (a copy of everything that goes), **Delete selected**,
+  type the course name (or "ลบ N คอร์ส") to confirm.
+- Deleting removes the course, its student courses, their check-ins, quota rows, payments / refunds and its
+  timetable slots. Students stay. Before that the database is backed up to `data/backups/cleanup-<time>.db`
+  and an Excel copy is written next to it (`cleanup-<time>.xlsx`): restore from those if needed.
+- The money reports keep their totals: before deleting, the reports are worked out with and without the
+  course and the difference is kept per day / course / teacher (`purged_totals`, migration 0014). Teacher pay
+  shows one summary line per teacher and course ("สรุปจากคอร์สที่ลบแล้ว"); single check-in lines are gone.
+- Size: SQLite is fine for years here (about 10-20 MB a year at 50 check-ins a day); Clean up is for tidy lists.
+
 ## Deploy without Docker (Linux service)
 
 The Docker way above ("Deploy to the server") is recommended. Without Docker:

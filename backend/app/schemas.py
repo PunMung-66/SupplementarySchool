@@ -953,3 +953,67 @@ class ThemeIn(BaseModel):
 ScanOut.model_rebuild()
 StudentCreate.model_rebuild()
 RevenueOut.model_rebuild()
+
+
+# ======================= Phase 13: clean up =======================
+class CleanupRow(BaseModel):
+    """One student's course (package) in the Clean up page: finished and fully paid, or what still holds it."""
+    enrollment_id: int
+    student_id: int
+    student_code: str | None = None
+    nickname: str | None = None
+    status: str  # package status: active / low / used_up / expired / ended
+    state: Literal["done", "studying", "owing", "open"]
+    reason: str
+    owed: float = 0
+
+
+class CleanupCourseOut(BaseModel):
+    course_id: int
+    name: str
+    is_archived: bool = False
+    students: int = 0
+    done_students: int = 0
+    blocking_students: int = 0
+    enrollments: int = 0
+    checkins: int = 0
+    payments: int = 0
+    cash: float = 0  # received - refunded
+    classes: int = 0  # timetable slots deleted with it
+    first_date: date | None = None
+    last_date: date | None = None
+    purgeable: bool = False
+    blockers: list[str] = []  # course-wide reasons
+    rows: list[CleanupRow] = []
+
+
+class PurgeIn(BaseModel):
+    course_ids: list[int] = Field(min_length=1, max_length=200)
+    confirm: str  # the course name, or "ลบ N คอร์ส" for several
+
+
+class CoursePurgeOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    course_id: int
+    course_name: str
+    students: int
+    enrollments: int
+    checkins: int
+    payments: int
+    cash: Money
+    earned: Money
+    first_date: date | None
+    last_date: date | None
+    backup_file: str | None
+    excel_file: str | None
+    purged_by: int
+    purged_by_name: str | None = None
+    purged_at: UTCDateTime
+
+
+class PurgeOut(BaseModel):
+    purges: list[CoursePurgeOut]
+    backup_file: str | None
+    excel_file: str | None
+    message: str

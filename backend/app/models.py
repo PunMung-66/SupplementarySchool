@@ -352,3 +352,45 @@ class AppSetting(SQLModel, table=True):
     key: str = Field(primary_key=True, max_length=64)
     value: str
     updated_at: datetime = Field(default_factory=utcnow)
+
+
+# ======================= Phase 13: clean up =======================
+class CoursePurge(SQLModel, table=True):
+    """A finished course deleted from the Clean up page: what went, and where the backup and the Excel copy are.
+    The course's check-ins, payments and quota rows are gone; `PurgedTotal` keeps their money per day."""
+
+    __tablename__ = "course_purges"
+
+    id: int | None = Field(default=None, primary_key=True)
+    course_id: int  # the deleted course's id (no foreign key: the course is gone)
+    course_name: str
+    students: int = 0
+    enrollments: int = 0
+    checkins: int = 0
+    payments: int = 0
+    cash: Decimal = Field(default=Decimal(0), sa_column=Column(Numeric(12, 2), nullable=False))  # received - refunded
+    earned: Decimal = Field(default=Decimal(0), sa_column=Column(Numeric(12, 2), nullable=False))
+    first_date: date | None = Field(default=None)
+    last_date: date | None = Field(default=None)
+    backup_file: str | None = Field(default=None)
+    excel_file: str | None = Field(default=None)
+    purged_by: int = Field(foreign_key="staff_users.id")
+    purged_at: datetime = Field(default_factory=utcnow)
+
+
+class PurgedTotal(SQLModel, table=True):
+    """Money of deleted courses, per day, so the reports of past months still add up.
+    One row per (day, course label, teacher, field); field is a report figure: payments, fees, refunds, earned,
+    teacher_pay, hours, or bc_earned (earned, labelled as in "Revenue by course"; count = check-ins)."""
+
+    __tablename__ = "purged_totals"
+
+    id: int | None = Field(default=None, primary_key=True)
+    purge_id: int = Field(foreign_key="course_purges.id", index=True)
+    day: date = Field(index=True)
+    course_name: str | None = Field(default=None)
+    teacher_id: int | None = Field(default=None)  # no foreign key: kept even if the teacher is deleted later
+    teacher_name: str | None = Field(default=None)
+    field: str = Field(max_length=16)
+    amount: Decimal = Field(default=Decimal(0), sa_column=Column(Numeric(14, 4), nullable=False))
+    count: int = 0

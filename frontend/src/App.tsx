@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import {
   Banknote, BookOpen, CalendarRange, GraduationCap, HandCoins, LayoutDashboard, ListChecks, LogOut, Menu, QrCode,
-  Settings, UserCog, Users, Wallet, type LucideIcon,
+  Eraser, Settings, UserCog, Users, Wallet, type LucideIcon,
 } from "lucide-react";
 import { ThemeProvider } from "@/lib/theme";
 import { AuthProvider, useAuth } from "@/lib/auth";
@@ -21,6 +21,7 @@ import TimetablePage from "@/pages/TimetablePage";
 import UsersPage from "@/pages/UsersPage";
 import { CheckinRevenuePage, CourseRevenuePage } from "@/pages/ReportsPages";
 import SettingsPage from "@/pages/SettingsPage";
+import CleanupPage from "@/pages/CleanupPage";
 import TeacherPayPage from "@/pages/TeacherPayPage";
 import PaymentsPage from "@/pages/PaymentsPage";
 import { FeedbackProvider } from "@/components/feedback";
@@ -65,6 +66,7 @@ function Shell() {
           { title: "Admin", items: [
             { to: "/users", label: "Users", icon: UserCog },
             { to: "/settings", label: "Settings", icon: Settings },
+            { to: "/cleanup", label: "Clean up", icon: Eraser },
           ] },
         ] : []),
       ];
@@ -139,6 +141,7 @@ function Shell() {
               <Route path="/reports/teacher-pay" element={<TeacherPayPage />} />
               <Route path="/users" element={<UsersPage />} />
               <Route path="/settings" element={<SettingsPage />} />
+              <Route path="/cleanup" element={<CleanupPage />} />
             </>
           )}
           <Route path="*" element={<Navigate to="/scan" replace />} />

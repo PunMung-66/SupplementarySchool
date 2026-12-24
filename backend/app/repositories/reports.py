@@ -7,8 +7,8 @@ from sqlalchemy import func
 from sqlmodel import col, select
 
 from ..models import (
-    Attendance, AttendanceStatus, AttendanceTeacher, Course, Enrollment, LedgerReason, Payment, QuotaLedger, StaffUser, Student, Teacher,
-    TeacherPayAdjustment,
+    Attendance, AttendanceStatus, AttendanceTeacher, Course, CoursePurge, Enrollment, LedgerReason, Payment, PurgedTotal,
+    QuotaLedger, StaffUser, Student, Teacher, TeacherPayAdjustment,
 )
 from .base import BaseRepository
 
@@ -132,6 +132,15 @@ class ReportRepository(BaseRepository[TeacherPayAdjustment]):
         if not ids:
             return {}
         return {u.id: u.display_name for u in self.session.exec(select(StaffUser).where(col(StaffUser.id).in_(ids))).all()}
+
+    # ---------- deleted courses (Clean up) ----------
+    def purged_totals(self, start: date, end: date) -> list[PurgedTotal]:
+        return list(self.session.exec(
+            select(PurgedTotal).where(PurgedTotal.day >= start, PurgedTotal.day <= end)
+            .order_by(PurgedTotal.day, PurgedTotal.id)).all())
+
+    def purges_by_id(self) -> dict[int, CoursePurge]:
+        return {p.id: p for p in self.session.exec(select(CoursePurge)).all()}
 
     # ---------- to-do ----------
     def missing_fees(self, limit: int = 200) -> list[tuple[Attendance, Student]]:
