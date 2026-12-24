@@ -32,7 +32,7 @@ def test_summary_statuses_and_rounding():
 
 def test_fifo_marks_partial_and_carries_over():
     usage = [(1, "d1", Decimal(1)), (2, "d2", Decimal(1)), (3, "d3", Decimal(1))]
-    rows = fifo(usage, Decimal("1.5"), Decimal(300))
+    rows = fifo(usage, Decimal("1.5"), Decimal(3000), Decimal(10))  # 300 / unit
     assert [r["state"] for r in rows] == ["paid", "partial", "unpaid"]
     assert rows[1]["covered_units"] == 0.5 and rows[2]["value"] == 300
 

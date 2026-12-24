@@ -2,7 +2,7 @@ from datetime import date
 
 from sqlmodel import col, select, update, delete
 
-from ..models import Attendance, AttendanceEdit, AttendanceStatus, Enrollment, Payment, QuotaLedger, StaffUser
+from ..models import Attendance, AttendanceEdit, AttendanceStatus, AttendanceTeacher, Enrollment, Payment, QuotaLedger, StaffUser
 from .base import BaseRepository
 
 
@@ -82,6 +82,26 @@ class AttendanceRepository(BaseRepository[Attendance]):
             ).order_by(Attendance.attend_date, Attendance.id)
         ).all())
 
+    # ---- several teachers in one check-in ----
+    def parts_of(self, ids: set[int]) -> dict[int, list[AttendanceTeacher]]:
+        """Teacher parts of these check-ins, each list in time order (no key = one teacher for all of it)."""
+        out: dict[int, list[AttendanceTeacher]] = {}
+        if not ids:
+            return out
+        for p in self.session.exec(
+            select(AttendanceTeacher).where(col(AttendanceTeacher.attendance_id).in_(ids))
+            .order_by(AttendanceTeacher.start_at, AttendanceTeacher.id)
+        ).all():
+            out.setdefault(p.attendance_id, []).append(p)
+        return out
+
+    def set_parts(self, attendance_id: int, parts: list[AttendanceTeacher]) -> None:
+        """Replace the teacher parts of one check-in (no commit)."""
+        self.session.exec(delete(AttendanceTeacher).where(AttendanceTeacher.attendance_id == attendance_id))
+        for p in parts:
+            p.attendance_id = attendance_id
+            self.session.add(p)
+
     # ---- edit history ----
     def delete_record(self, rec: Attendance) -> None:
         """Delete one attendance row and unlink everything that points at it, then commit."""
@@ -91,6 +111,7 @@ class AttendanceRepository(BaseRepository[Attendance]):
         s.exec(update(Payment).where(Payment.attendance_id == rec.id).values(attendance_id=None))
         s.exec(update(Attendance).where(Attendance.makeup_for_id == rec.id).values(makeup_for_id=None))
         s.exec(delete(AttendanceEdit).where(AttendanceEdit.attendance_id == rec.id))
+        s.exec(delete(AttendanceTeacher).where(AttendanceTeacher.attendance_id == rec.id))
         s.delete(rec)
         s.commit()
 

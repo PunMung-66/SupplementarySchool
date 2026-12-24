@@ -47,10 +47,10 @@ def test_scan_in_out_already_out(client, clock, carded_student):
     assert r["attendance"]["check_out_at"] == "2026-12-21T07:50:00Z"
     assert r["attendance"]["billable_hours"] == 2.0
 
-    clock.advance(minutes=30)
+    clock.advance(minutes=30)  # checked out already: a new scan is the next class of the day
     r = scan(client, token).json()
-    assert r["action"] == "already_checked_out"
-    assert client.get("/api/attendance", params={"day": "2026-12-21"}).json().__len__() == 1
+    assert r["action"] == "check_in" and "รอบที่ 2" in r["message"]
+    assert client.get("/api/attendance", params={"day": "2026-12-21"}).json().__len__() == 2
 
 
 def test_duplicate_scan_window(client, clock, carded_student):

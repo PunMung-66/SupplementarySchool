@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, ClipboardEdit, Pencil, RefreshCw, Trash2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, ClipboardEdit, Copy, MoveRight, Pencil, RefreshCw, Trash2, X } from "lucide-react";
 import { Link } from "react-router-dom";
 import { api, baht, fmtQuota, STATUS_LABEL, type MissingFee, type Outstanding, type Attendance, type CheckinRow, type Course, type DayDetail, type Enrollment, PAY_STATUS, type PayStatus, type MonthSummary, type Student, type StudentMonth, type Teacher } from "@/lib/api";
 import { CourseAssign, useUsableCourses } from "@/components/CourseAssign";
@@ -7,7 +7,8 @@ import { useFeedback } from "@/components/feedback";
 import { StatusDot } from "@/components/StatusDot";
 import { useTeachers } from "@/lib/useTeachers";
 import { notifyAttendanceChanged, useUnassignedCount } from "@/lib/unassigned";
-import { fmtDateOf, fmtThaiDate, fmtTime, hoursLabel, monthGrid, THAI_MONTHS, THAI_WEEKDAYS, todayBkk } from "@/lib/time";
+import { addDays, fmtDateOf, fmtThaiDate, fmtTime, hoursLabel, monthGrid, THAI_MONTHS, THAI_WEEKDAYS, todayBkk } from "@/lib/time";
+import { checkinLabel, CopyMoveDialog, type CopyMoveMode } from "@/components/CheckinCopyMove";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -43,6 +44,11 @@ export default function DashboardPage() {
   const [remainingKey, setRemainingKey] = useState(0);
   const [unassigned, setUnassigned] = useState<Attendance[]>([]);
   const onDaySearch = useCallback((v: string) => setDayQ(v), []);
+  /** right-click → Copy check-in: the next day clicked gets a copy */
+  const [copied, setCopied] = useState<Attendance | null>(null);
+  const [copyMove, setCopyMove] = useState<{ mode: CopyMoveMode; record: Attendance; day: string } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; record: Attendance } | null>(null);
+  const [dragging, setDragging] = useState<Attendance | null>(null);
   const teachers = useTeachers();
   const { toast } = useFeedback();
   const unassignedCount = useUnassignedCount();
@@ -86,7 +92,40 @@ export default function DashboardPage() {
   useEffect(() => { api<Course[]>("/api/courses").then((cs) => setCourses(cs.filter((c) => c.is_active))).catch(() => {}); }, []);
 
   const byDate = useMemo(() => new Map(month?.days.map((d) => [d.date, d]) ?? []), [month]);
-  const studentDays = useMemo(() => new Map(studentMonth?.records.map((r) => [r.attend_date, r]) ?? []), [studentMonth]);
+  const studentDays = useMemo(() => {
+    const m = new Map<string, Attendance[]>();
+    for (const r of studentMonth?.records ?? []) m.set(r.attend_date, [...(m.get(r.attend_date) ?? []), r]);
+    return m;
+  }, [studentMonth]);
+  useEffect(() => {
+    if (!menu && !copied) return;
+    const close = () => setMenu(null);
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { setMenu(null); setCopied(null); } };
+    window.addEventListener("click", close);
+    window.addEventListener("keydown", esc);
+    return () => { window.removeEventListener("click", close); window.removeEventListener("keydown", esc); };
+  }, [menu, copied]);
+  const openCopy = (r: Attendance, day?: string) => {
+    const next = addDays(r.attend_date, 7);  // a weekly class: the same weekday next week (not past today)
+    setCopyMove({ mode: "copy", record: r, day: day ?? (next > today ? today : next) });
+  };
+  function clickDay(d: string) {
+    if (copied) {
+      if (d > today) { toast("วันที่ยังไม่ถึง: เช็คชื่อล่วงหน้าไม่ได้", "error"); return; }
+      setCopyMove({ mode: "copy", record: copied, day: d });
+      setCopied(null);
+      return;
+    }
+    setSelectedDay(d);
+    setDayOpen(true);
+  }
+  function dropOn(d: string) {
+    const r = dragging;
+    setDragging(null);
+    if (!r || d === r.attend_date) return;
+    if (d > today) { toast("ย้ายไปวันที่ยังไม่ถึงไม่ได้", "error"); return; }
+    setCopyMove({ mode: "move", record: r, day: d });
+  }
 
   function shift(delta: number) {
     setYm(({ y, m }) => {
@@ -166,6 +205,20 @@ export default function DashboardPage() {
             <Button onClick={() => setManual(true)} title="เช็คชื่อแบบกรอกเอง ใช้วันที่ที่เลือกในปฏิทิน"><ClipboardEdit className="h-4 w-4" />Manual check-in</Button>
           </CardHeader>
           <CardContent>
+            {studentId && (
+              <div className="mb-2 flex flex-wrap gap-x-4 text-xs text-muted-foreground">
+                <span className="text-emerald-700">เขียว = มาเรียน</span>
+                <span className="text-amber-700 dark:text-amber-400">ส้ม = ลา</span>
+                <span className="text-red-600 dark:text-red-400">แดง = ขาด</span>
+                <span>คลิกขวาที่รายการ → Copy check-in แล้วกดวันที่จะวาง · ลากรายการไปวันอื่น = ย้าย (ลงผิดวัน)</span>
+              </div>
+            )}
+            {copied && (
+              <div className="mb-2 flex flex-wrap items-center gap-2 rounded-md border border-primary bg-primary/10 px-3 py-2 text-sm">
+                <Copy className="h-4 w-4" />คัดลอกแล้ว: <b>{checkinLabel(copied)}</b> ({fmtThaiDate(copied.attend_date)}) — กดวันที่จะวาง
+                <Button size="sm" variant="ghost" className="ml-auto" onClick={(e) => { e.stopPropagation(); setCopied(null); }}><X className="h-4 w-4" />Cancel</Button>
+              </div>
+            )}
             {!studentId && (
               <div className="mb-2 flex flex-wrap gap-x-4 text-xs text-muted-foreground">
                 <span><b className="text-primary">ตัวเลข</b> = มาเรียน (คน)</span>
@@ -180,20 +233,36 @@ export default function DashboardPage() {
               {monthGrid(ym.y, ym.m).map((d, i) => {
                 if (!d) return <div key={`e${i}`} />;
                 const s = byDate.get(d);
-                const sr = studentDays.get(d);
-                const highlighted = studentId ? sr?.status === "present" : false;
+                const recs = studentDays.get(d) ?? [];
+                const future = d > today;
                 return (
-                  <button key={d} onClick={() => { setSelectedDay(d); setDayOpen(true); }} title={!studentId && s && (s.present || s.leave || s.absent) ? `มาเรียน ${s.present} คน · ลา ${s.leave} คน · ขาด ${s.absent} คน — กดเพื่อดู/แก้` : "กดเพื่อดู/แก้เช็คชื่อของวันนี้"}
+                  <div key={d} role="button" tabIndex={0} onClick={() => clickDay(d)} onKeyDown={(e) => { if (e.key === "Enter") clickDay(d); }}
+                    onDragOver={(e) => { if (dragging && !future) e.preventDefault(); }} onDrop={(e) => { e.preventDefault(); dropOn(d); }}
+                    title={copied ? (future ? "วันที่ยังไม่ถึง" : "กดเพื่อวางเช็คชื่อที่คัดลอกไว้") : !studentId && s && (s.present || s.leave || s.absent) ? `มาเรียน ${s.present} คน · ลา ${s.leave} คน · ขาด ${s.absent} คน — กดเพื่อดู/แก้` : "กดเพื่อดู/แก้เช็คชื่อของวันนี้"}
                     className={cn(
-                      "flex min-h-14 flex-col items-start rounded-lg border p-1.5 text-left transition hover:border-primary",
+                      "flex min-h-14 cursor-pointer flex-col items-start rounded-lg border p-1.5 text-left transition hover:border-primary",
                       d === selectedDay ? "border-primary ring-2 ring-primary/30" : "border-border",
                       d === today && "bg-blue-50",
-                      highlighted && "bg-emerald-100",
-                      studentId && sr && sr.status !== "present" && "bg-amber-50",
+                      (copied || dragging) && !future && "border-dashed border-primary/60",
+                      (copied || dragging) && future && "opacity-50",
                     )}>
                     <span className="text-xs font-medium">{Number(d.slice(8))}</span>
                     {studentId ? (
-                      sr && <span className="mt-auto text-xs">{sr.status === "present" ? hoursLabel(sr.billable_hours) : STATUS_LABEL[sr.status]}</span>
+                      recs.length > 0 && (
+                        <span className="mt-0.5 flex w-full flex-col gap-0.5">
+                          {recs.map((r) => (
+                            <span key={r.id} draggable onDragStart={(e) => { e.dataTransfer.setData("text/plain", String(r.id)); e.dataTransfer.effectAllowed = "move"; setDragging(r); }}
+                              onDragEnd={() => setDragging(null)}
+                              onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, record: r }); }}
+                              title={`${checkinLabel(r)}\nคลิกขวา = Copy check-in · ลากไปวันอื่น = ย้าย`}
+                              className={cn("block w-full cursor-grab rounded px-1 py-0.5 text-[10px] leading-tight",
+                                r.status === "present" ? "bg-emerald-100 text-emerald-900 dark:bg-emerald-900/40 dark:text-emerald-100"
+                                  : r.status === "leave" ? "bg-amber-100 text-amber-900" : "bg-red-100 text-red-900")}>
+                              {r.status === "present" ? checkinLabel(r) : `${STATUS_LABEL[r.status]}${r.course_name ? ` · ${r.course_name}` : ""}`}
+                            </span>
+                          ))}
+                        </span>
+                      )
                     ) : (
                       s && (s.present > 0 || s.leave > 0 || s.absent > 0) && (
                         <span className="mt-auto flex w-full flex-col items-start gap-0.5">
@@ -208,7 +277,7 @@ export default function DashboardPage() {
                       )
                     )}
                     {!studentId && s && s.forgot_checkout > 0 && <span className="text-[10px] text-amber-600">⚠ {s.forgot_checkout}</span>}
-                  </button>
+                  </div>
                 );
               })}
             </div>
@@ -216,7 +285,8 @@ export default function DashboardPage() {
         </Card>
 
         <MonthCheckins ym={ym} courseF={courseF} studentId={studentId} teachers={teachers} refreshKey={remainingKey}
-          onEdit={setEditing} onDelete={(r) => void remove(r)} onChanged={() => void reload()} />
+          onEdit={setEditing} onDelete={(r) => void remove(r)} onChanged={() => void reload()}
+          onCopy={openCopy} onMove={(r) => setCopyMove({ mode: "move", record: r, day: r.attend_date })} />
       </div>
 
       <Dialog open={dayOpen} onOpenChange={setDayOpen}>
@@ -240,7 +310,8 @@ export default function DashboardPage() {
           </DialogHeader>
           <div className="overflow-x-auto pb-2">
             <RecordsTable records={(day?.records ?? []).filter((r) => !studentId || r.student_id === studentId)} teachers={teachers}
-              money={dayMoney} onEdit={setEditing} onDelete={(r) => void remove(r)} onChanged={() => void reload()} />
+              money={dayMoney} onEdit={setEditing} onDelete={(r) => void remove(r)} onChanged={() => void reload()}
+              onCopy={(r) => { setDayOpen(false); openCopy(r); }} onMove={(r) => { setDayOpen(false); setCopyMove({ mode: "move", record: r, day: r.attend_date }); }} />
           </div>
         </DialogContent>
       </Dialog>
@@ -256,6 +327,20 @@ export default function DashboardPage() {
 
       <RemainingCard refreshKey={remainingKey} />
 
+      {menu && (
+        <div className="fixed z-50 min-w-48 rounded-md border border-border bg-background py-1 text-sm shadow-lg" style={{ left: menu.x, top: menu.y }}
+          onClick={(e) => e.stopPropagation()} role="menu">
+          <div className="px-3 py-1 text-xs text-muted-foreground">{checkinLabel(menu.record)}</div>
+          <button type="button" role="menuitem" className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+            onClick={() => { setCopied(menu.record); setMenu(null); }}><Copy className="h-4 w-4" />Copy check-in</button>
+          <button type="button" role="menuitem" className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+            onClick={() => { setCopyMove({ mode: "move", record: menu.record, day: menu.record.attend_date }); setMenu(null); }}><MoveRight className="h-4 w-4" />Move to another day…</button>
+          <button type="button" role="menuitem" className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+            onClick={() => { setEditing(menu.record); setMenu(null); }}><Pencil className="h-4 w-4" />Edit</button>
+        </div>
+      )}
+      {copyMove && <CopyMoveDialog mode={copyMove.mode} record={copyMove.record} day={copyMove.day} onClose={() => setCopyMove(null)}
+        onSaved={() => { setCopyMove(null); void reload(); }} />}
       {editing && <EditAttendanceDialog record={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void reload(); }} />}
       {manual && <ManualCheckinDialog defaultDate={selectedDay} onClose={() => setManual(false)} onSaved={() => { setManual(false); void reload(); }} />}
     </div>
@@ -274,9 +359,10 @@ function StatCard({ label, value, warn }: { label: string; value: number | strin
 }
 
 /** Courses at a glance; click one to filter the calendar and the day list. */
-function RecordsTable({ records, teachers, onEdit, onDelete, onChanged, showDate, money }: {
+function RecordsTable({ records, teachers, onEdit, onDelete, onChanged, showDate, money, onCopy, onMove }: {
   records: Attendance[]; teachers: Teacher[]; onEdit: (r: Attendance) => void; onDelete: (r: Attendance) => void;
   onChanged: () => void; showDate?: boolean; money?: Map<number, DayMoney>;
+  onCopy?: (r: Attendance) => void; onMove?: (r: Attendance) => void;
 }) {
   return (
     <Table>
@@ -312,6 +398,8 @@ function RecordsTable({ records, teachers, onEdit, onDelete, onChanged, showDate
             {money && <MoneyCells r={r} m={money.get(r.id)} />}
             <Td className="whitespace-nowrap text-right">
               <Button size="sm" variant="ghost" onClick={() => onEdit(r)}><Pencil className="h-4 w-4" />Edit</Button>
+              {onCopy && <Button size="sm" variant="ghost" onClick={() => onCopy(r)} title="คัดลอกไปวันอื่น (ตัดคอร์สอีกครั้ง)" aria-label="Copy"><Copy className="h-4 w-4" /></Button>}
+              {onMove && <Button size="sm" variant="ghost" onClick={() => onMove(r)} title="ย้ายไปวันอื่น (ลงผิดวัน · ไม่ตัดเพิ่ม)" aria-label="Move"><MoveRight className="h-4 w-4" /></Button>}
               <Button size="sm" variant="ghost" className="text-destructive" onClick={() => onDelete(r)} aria-label="Delete"><Trash2 className="h-4 w-4" /></Button>
             </Td>
           </tr>
@@ -530,9 +618,10 @@ function RemainingCard({ refreshKey }: { refreshKey: number }) {
 }
 
 /** Every check-in of the month in the calendar, newest first, 20 a page: search a student, pick a day, edit right here. */
-function MonthCheckins({ ym, courseF, studentId, teachers, refreshKey, onEdit, onDelete, onChanged }: {
+function MonthCheckins({ ym, courseF, studentId, teachers, refreshKey, onEdit, onDelete, onChanged, onCopy, onMove }: {
   ym: { y: number; m: number }; courseF: string; studentId: number | null; teachers: Teacher[]; refreshKey: number;
   onEdit: (r: Attendance) => void; onDelete: (r: Attendance) => void; onChanged: () => void;
+  onCopy: (r: Attendance) => void; onMove: (r: Attendance) => void;
 }) {
   const [q, setQ] = useState("");
   const [day, setDay] = useState("");
@@ -564,7 +653,7 @@ function MonthCheckins({ ym, courseF, studentId, teachers, refreshKey, onEdit, o
       </CardHeader>
       <CardContent className="p-0">
         <RecordsTable records={data?.items ?? []} teachers={teachers} money={money} showDate
-          onEdit={onEdit} onDelete={onDelete} onChanged={onChanged} />
+          onEdit={onEdit} onDelete={onDelete} onChanged={onChanged} onCopy={onCopy} onMove={onMove} />
         <Pager page={page} total={data?.total ?? 0} size={20} onPage={setPage} />
       </CardContent>
     </Card>

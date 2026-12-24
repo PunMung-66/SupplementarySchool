@@ -659,7 +659,7 @@ function EndCourseDialog({ pkg, onClose, onDone }: { pkg: Enrollment; onClose: (
             <table className="w-full">
               <tbody className="[&_td]:py-1">
                 <tr><td>จ่ายมาแล้ว</td><td className="text-right font-mono">{baht(p.paid)} ฿</td></tr>
-                <tr><td>เรียนไป {fmtQuota(p.used_units, p.unit)} × {baht(p.unit_price)} ฿/{unit}</td><td className="text-right font-mono">{baht(p.used_value)} ฿</td></tr>
+                <tr><td>{usedLine(p, unit)}</td><td className="text-right font-mono">{baht(p.used_value)} ฿</td></tr>
                 <tr><td>ตัดส่วนที่เหลือออก</td><td className="text-right">{fmtQuota(p.remaining, p.unit)}</td></tr>
                 <tr className="border-t border-border text-base font-bold">
                   {p.refund > 0
@@ -682,4 +682,11 @@ function EndCourseDialog({ pkg, onClose, onDone }: { pkg: Enrollment; onClose: (
       </DialogContent>
     </Dialog>
   );
+}
+
+/** "เรียนไป 24 ชม. จาก 24 ชม. (ใช้ครบ)": money is price × used / quota, never the rounded price per hour. */
+function usedLine(p: EndCourse, unit: string) {
+  const used = fmtQuota(p.used_units, p.unit), all = fmtQuota(p.quota_total, p.unit);
+  if (p.quota_total > 0 && p.used_units >= p.quota_total) return <>เรียนไป {used} จาก {all} (ใช้ครบ = ราคาคอร์ส)</>;
+  return <>เรียนไป {used} จาก {all} ของราคา {baht(p.price)} ฿ <span className="text-xs text-muted-foreground">(≈ {baht(p.unit_price)} ฿/{unit})</span></>;
 }

@@ -11,6 +11,10 @@ pay-per-visit (a fee), and which teacher taught it. The timetable is not used he
   so fixing a late check-in time that fits the course again removes the per-visit part.
 - Per-visit charges are unpaid until paid (Payments page / "Paid" tick); see PaymentService.
 - Teacher: picked by staff at each check-in. None = the school teaches it (no teacher pay).
+  "Multiple teachers": the check-in lists who taught which part (attendance_teachers); teacher pay comes from
+  those parts, quota and revenue still from the whole check-in.
+- The same course can be checked in more than once a day (09-11 and 16-18): each visit is its own check-in.
+  Two check-ins of one student must not overlap in time.
 """
 
 from datetime import date, datetime, timedelta
@@ -18,17 +22,17 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from ..config import settings
 from ..errors import Forbidden, Gone, Invalid, NotFound, Conflict
-from ..models import Attendance, AttendanceEdit, AttendanceMethod, AttendanceStatus, Student, StudentStatus
+from ..models import Attendance, AttendanceEdit, AttendanceMethod, AttendanceStatus, AttendanceTeacher, Student, StudentStatus
 from ..repositories.attendance import AttendanceRepository
 from ..repositories.cards import CardRepository
 from ..repositories.schedule import TeacherRepository
 from ..repositories.students import StudentRepository
-from ..schemas import AttendanceEditIn, AttendanceEditOut, AttendanceOut, EnrollmentOut, ManualAttendanceIn
+from ..schemas import AttendanceEditIn, AttendanceEditOut, AttendanceOut, EnrollmentOut, ManualAttendanceIn, TeacherPartIn, TeacherPartOut
 from .quota import QuotaService
-from ..timeutil import iso_utc, local_date, thai_date, to_utc
+from ..timeutil import iso_utc, local_date, thai_date, to_local, to_utc
 
 EDITABLE = ("status", "check_in_at", "check_out_at", "billable_hours", "deduct_hours", "note", "enrollment_id", "pay_per_visit", "fee",
-            "makeup_for_id", "teacher_id")
+            "makeup_for_id", "teacher_id", "attend_date")
 
 
 def is_unassigned(rec: Attendance) -> bool:
@@ -85,6 +89,20 @@ def _validate_times(status: str, check_in: datetime | None, check_out: datetime 
         raise Invalid("เวลาออกต้องไม่ก่อนเวลาเข้า")
 
 
+def parts_summary(parts: list[AttendanceTeacher]) -> str | None:
+    """Audit-log form of the teacher parts: "teacher_id@HH:MM-HH:MM; ..." (None = one teacher)."""
+    if not parts:
+        return None
+    return "; ".join(f"{p.teacher_id}@{to_local(p.start_at):%H:%M}-{to_local(p.end_at):%H:%M}" for p in parts)
+
+
+def _span(rec: Attendance) -> tuple[datetime, datetime] | None:
+    """The time a record takes (an open check-in = one minute from its check-in), None = no time."""
+    if rec.check_in_at is None:
+        return None
+    return rec.check_in_at, rec.check_out_at or rec.check_in_at + timedelta(minutes=1)
+
+
 class AttendanceService:
     def __init__(self, attendance: AttendanceRepository, students: StudentRepository, cards: CardRepository,
                  quota: QuotaService, teachers: TeacherRepository | None = None, settings=None):
@@ -119,6 +137,57 @@ class AttendanceService:
         rate = self.settings.visit_rate() if self.settings is not None else Decimal(0)
         rec.fee = (rate * hours).quantize(Decimal("0.01")) if hours else None
 
+    # ---------- several teachers in one check-in ----------
+    def _build_parts(self, parts_in: list[TeacherPartIn], status: str, check_in: datetime | None,
+                     check_out: datetime | None) -> list[AttendanceTeacher]:
+        """Validate the teacher parts against the check-in's times: inside check-in..check-out, no overlaps
+        (gaps are fine: nobody is paid for them)."""
+        if not parts_in:
+            return []
+        if status != AttendanceStatus.present.value:
+            raise Invalid("ครูหลายคนใส่ได้เฉพาะสถานะ 'มาเรียน'")
+        parts = []
+        for p in parts_in:
+            self._check_teacher(p.teacher_id)
+            start, end = to_utc(p.start_at), to_utc(p.end_at)
+            if end <= start:
+                raise Invalid("ช่วงเวลาของครู: เวลาจบต้องหลังเวลาเริ่ม")
+            if check_in is None or start < check_in or (check_out is not None and end > check_out):
+                raise Invalid("ช่วงเวลาของครูแต่ละคนต้องอยู่ในเวลาเข้า–ออกของเช็คอินนี้")
+            parts.append(AttendanceTeacher(attendance_id=0, teacher_id=p.teacher_id, start_at=start, end_at=end))
+        parts.sort(key=lambda x: x.start_at)
+        for a, b in zip(parts, parts[1:]):
+            if b.start_at < a.end_at:
+                raise Invalid("ช่วงเวลาของครูซ้อนกัน: แต่ละช่วงต้องไม่ทับกัน (เว้นช่วงพักได้)")
+        return parts
+
+    @staticmethod
+    def _copy_parts(parts: list[AttendanceTeacher], shift: timedelta = timedelta(0)) -> list[AttendanceTeacher]:
+        return [AttendanceTeacher(attendance_id=0, teacher_id=p.teacher_id, start_at=p.start_at + shift, end_at=p.end_at + shift)
+                for p in parts]
+
+    def parts(self, attendance_id: int) -> list[AttendanceTeacher]:
+        return self.attendance.parts_of({attendance_id}).get(attendance_id, [])
+
+    def _check_overlap(self, student_id: int, day: date, check_in: datetime | None, check_out: datetime | None,
+                       enrollment_id: int | None, self_id: int | None = None) -> None:
+        """One student can't be in two check-ins at the same time (the same course twice a day is fine).
+        Records without times: one per course a day, as before."""
+        mine = _span(Attendance(student_id=student_id, attend_date=day, status="", method="", created_by=0,
+                                check_in_at=check_in, check_out_at=check_out))
+        for r in self.attendance.day_records(student_id, day):
+            if r.id == self_id:
+                continue
+            other = _span(r)
+            if mine is None or other is None:
+                if mine is None and other is None and r.enrollment_id == enrollment_id:
+                    raise Conflict("มีบันทึกของนักเรียนคนนี้ในวันนั้น (คอร์สเดียวกัน ไม่มีเวลา) แล้ว กรุณาแก้ไขรายการเดิม")
+                continue
+            if mine[0] < other[1] and other[0] < mine[1]:
+                end = f"{to_local(r.check_out_at):%H:%M}" if r.check_out_at else "ยังไม่สแกนออก"
+                raise Conflict(f"เวลาซ้อนกับเช็คชื่ออื่นของนักเรียนคนนี้ในวันนั้น ({to_local(r.check_in_at):%H:%M}–{end}) "
+                               "กรุณาแก้เวลา หรือแก้รายการเดิม")
+
     def unassigned(self) -> list[Attendance]:
         return self.attendance.unassigned()
 
@@ -128,15 +197,21 @@ class AttendanceService:
 
     def to_out(self, rec: Attendance, now: datetime, student: Student | None = None, edited: bool | None = None,
                packages: dict[int, EnrollmentOut] | None = None, teachers: dict[int, str] | None = None,
-               fee_paid: dict[int, Decimal] | None = None) -> AttendanceOut:
+               fee_paid: dict[int, Decimal] | None = None, parts: list[AttendanceTeacher] | None = None) -> AttendanceOut:
         student = student or self.students.get(rec.student_id)
         out = AttendanceOut.model_validate(rec)
         out.forgot_checkout = is_forgot_checkout(rec, local_date(now))
         out.unassigned = is_unassigned(rec)
         out.edited = edited if edited is not None else bool(self.attendance.edited_ids([rec.id]))
-        if rec.teacher_id is not None:
-            teachers = teachers if teachers is not None else self._teacher_names({rec.teacher_id})
+        parts = parts if parts is not None else (self.parts(rec.id) if rec.id else [])
+        if rec.teacher_id is not None or parts:
+            ids = {rec.teacher_id} | {p.teacher_id for p in parts}
+            teachers = teachers if teachers is not None else self._teacher_names({i for i in ids if i})
             out.teacher_name = teachers.get(rec.teacher_id)
+        if parts:
+            out.teachers = [TeacherPartOut(teacher_id=p.teacher_id, teacher_name=teachers.get(p.teacher_id), start_at=p.start_at,
+                                           end_at=p.end_at, hours=float(round_half_hours(p.end_at - p.start_at))) for p in parts]
+            out.teacher_name = ", ".join(dict.fromkeys(t.teacher_name or "?" for t in out.teachers))
         if student:
             out.student_code = student.student_code
             out.student_nickname = student.nickname
@@ -159,9 +234,12 @@ class AttendanceService:
         students = self.students.by_ids({r.student_id for r in records})
         edited = self.attendance.edited_ids([r.id for r in records])
         packages = self.quota.describe_ids({r.enrollment_id for r in records if r.enrollment_id}, now)
-        teachers = self._teacher_names({r.teacher_id for r in records if r.teacher_id})
+        parts = self.attendance.parts_of({r.id for r in records})
+        teachers = self._teacher_names({r.teacher_id for r in records if r.teacher_id}
+                                       | {p.teacher_id for ps in parts.values() for p in ps})
         fee_paid = self.quota.payments.visit_paid_totals({r.id for r in records if r.fee}) if self.quota.payments else {}
-        return [self.to_out(r, now, students.get(r.student_id), r.id in edited, packages, teachers, fee_paid) for r in records]
+        return [self.to_out(r, now, students.get(r.student_id), r.id in edited, packages, teachers, fee_paid, parts.get(r.id, []))
+                for r in records]
 
     def quota_info(self, rec: Attendance, now: datetime) -> tuple[EnrollmentOut | None, list[str]]:
         """The package used by this attendance (if any) and warnings to show staff."""
@@ -250,20 +328,20 @@ class AttendanceService:
         usable_today = self.quota.usable(student.id, today)
 
         def start_new(exclude: set[int], msg: str):
-            """New check-in: the package staff chose, else the only usable one, else pay-per-visit when
-            there is none, else (several) leave the course to choose later."""
-            usable = [e for e in usable_today if e.id not in exclude]
+            """New check-in: the package staff chose, else the only usable one not used yet today (else the only
+            usable one: the same course again), else pay-per-visit when there is none, else (several) choose later."""
+            fresh = [e for e in usable_today if e.id not in exclude]
             ppv = no_package
             if no_package:
                 eid = None
             elif enrollment_id is not None:
                 eid = self.quota.check_belongs(enrollment_id, student.id).id
-                if eid in exclude:
-                    raise Conflict("วันนี้เช็คชื่อคอร์สนี้ไปแล้ว")
-            elif len(usable) == 1:
-                eid = usable[0].id
+            elif len(fresh) == 1:
+                eid = fresh[0].id
+            elif not fresh and len(usable_today) == 1:
+                eid = usable_today[0].id
             else:
-                eid, ppv = None, not usable
+                eid, ppv = None, not usable_today
             rec = self._check_in(student, today, user_id, now, eid, teacher_id, ppv)
             return "check_in", msg, student, rec, usable_today
 
@@ -299,11 +377,9 @@ class AttendanceService:
         last = max(present, key=lambda r: r.check_out_at)
         if now - last.check_out_at < window and not chosen:
             return "duplicate", "สแกนซ้ำ ระบบบันทึกไว้แล้ว", student, last, usable_today
-        # another class today with a different package? -> new check-in for it
+        # checked out already: a scan now is the next class today (another course, or the same one again)
         used = {r.enrollment_id for r in records if r.enrollment_id is not None}
-        if chosen or (used and [e for e in usable_today if e.id not in used]):
-            return start_new(used, f"{hello} (คอร์สถัดไป)")
-        return "already_checked_out", f"{student.nickname} สแกนออกไปแล้ววันนี้", student, last, usable_today
+        return start_new(used, f"{hello} (รอบที่ {len(present) + 1} วันนี้)")
 
     # ---------- manual ----------
     def _validate_makeup(self, rec_student_id: int, makeup_for_id: int, self_id: int | None = None) -> Attendance:
@@ -326,11 +402,6 @@ class AttendanceService:
         enr = self.quota.get(enrollment_id)
         if enr.no_makeup and self.quota.courses.get(enr.course_id).quota_unit == "hour":
             raise Invalid("คอร์สไม่ชดเชยแบบนับชั่วโมง: กรุณาใส่ช่วงเวลาที่ลา (เริ่ม-จบ) เพื่อหักชั่วโมง")
-
-    def _check_day_conflict(self, student_id: int, day: date, enrollment_id: int | None, self_id: int | None = None) -> None:
-        for r in self.attendance.day_records(student_id, day):
-            if r.id != self_id and r.enrollment_id == enrollment_id:
-                raise Conflict("มีบันทึกของนักเรียนคนนี้ในวันนั้น (แพ็กเกจเดียวกัน) แล้ว กรุณาแก้ไขรายการเดิม")
 
     def manual_checkin(self, data: ManualAttendanceIn, user_id: int, now: datetime) -> Attendance:
         student = self.students.get(data.student_id)
@@ -355,14 +426,16 @@ class AttendanceService:
             enrollment_id = leave.enrollment_id
         else:
             used = {r.enrollment_id for r in self.attendance.day_records(student.id, data.attend_date) if r.enrollment_id}
-            usable = self.quota.usable(student.id, data.attend_date, used)
-            enrollment_id = usable[0].id if len(usable) == 1 else None
+            usable = self.quota.usable(student.id, data.attend_date)
+            fresh = [e for e in usable if e.id not in used]
+            enrollment_id = fresh[0].id if len(fresh) == 1 else (usable[0].id if not fresh and len(usable) == 1 else None)
             ppv_auto = not usable
-        self._check_day_conflict(student.id, data.attend_date, enrollment_id)
 
         check_in = to_utc(data.check_in_at) if data.check_in_at else None
         check_out = to_utc(data.check_out_at) if data.check_out_at else None
         _validate_times(data.status, check_in, check_out)
+        self._check_overlap(student.id, data.attend_date, check_in, check_out, enrollment_id)
+        parts = self._build_parts(data.teachers or [], data.status, check_in, check_out)
         hours = data.billable_hours
         if hours is None and check_in and check_out:
             hours = round_half_hours(check_out - check_in)
@@ -380,9 +453,13 @@ class AttendanceService:
         if data.teacher_id is not None:
             self._check_teacher(data.teacher_id)
             rec.teacher_id = data.teacher_id
+        if parts:
+            rec.teacher_id = parts[0].teacher_id
         self._auto_fee(rec)
         self.attendance.add(rec)
         self.attendance.flush()
+        if parts:
+            self.attendance.set_parts(rec.id, parts)
         self._sync(rec, user_id, now)
         return self.attendance.save(rec)
 
@@ -396,8 +473,11 @@ class AttendanceService:
     def edit(self, attendance_id: int, data: AttendanceEditIn, user_id: int, now: datetime) -> Attendance:
         """Apply an edit; every changed field writes one attendance_edits row with old/new values."""
         rec = self.get(attendance_id)
-        provided = data.model_fields_set - {"reason"}
+        provided = data.model_fields_set - {"reason", "teachers"}
+        if "attend_date" in provided and data.attend_date is None:
+            provided.discard("attend_date")
         new = {f: getattr(rec, f) for f in EDITABLE}
+        old_parts = self.parts(rec.id)
         for f in provided:
             v = getattr(data, f)
             if f in ("check_in_at", "check_out_at") and v is not None:
@@ -421,8 +501,14 @@ class AttendanceService:
             new["fee"] = None if "fee" not in provided else new["fee"]  # back to "course not chosen yet"
         if new["pay_per_visit"] is None:
             new["pay_per_visit"] = rec.pay_per_visit
-        if new["enrollment_id"] != rec.enrollment_id:
-            self._check_day_conflict(rec.student_id, rec.attend_date, new["enrollment_id"], rec.id)
+        moved = new["attend_date"] != rec.attend_date
+        shift = timedelta(days=(new["attend_date"] - rec.attend_date).days) if moved else timedelta(0)
+        if moved:
+            if new["attend_date"] > local_date(now):
+                raise Invalid("ย้ายไปวันที่ยังไม่ถึงไม่ได้")
+            for f in ("check_in_at", "check_out_at"):  # the same times on the new day, unless new ones are given
+                if f not in provided and new[f] is not None:
+                    new[f] = new[f] + shift
         if "teacher_id" in provided and new["teacher_id"] != rec.teacher_id and new["teacher_id"] is not None:
             self._check_teacher(new["teacher_id"])
         if new["makeup_for_id"] is not None and new["makeup_for_id"] != rec.makeup_for_id:
@@ -441,15 +527,38 @@ class AttendanceService:
                                        if new["check_in_at"] and new["check_out_at"] else None)
         _validate_times(new["status"], new["check_in_at"], new["check_out_at"])
         self._check_leave_hours(new["status"], new["enrollment_id"], new["deduct_hours"])
+        if times_changed or moved or new["enrollment_id"] != rec.enrollment_id:
+            self._check_overlap(rec.student_id, new["attend_date"], new["check_in_at"], new["check_out_at"],
+                                new["enrollment_id"], rec.id)
+        # teacher parts: the ones given, else the old ones (moved with the day); a leave has none
+        if not present:
+            new_parts = []
+        elif data.teachers is not None:
+            new_parts = self._build_parts(data.teachers, new["status"], new["check_in_at"], new["check_out_at"])
+        else:
+            new_parts = self._copy_parts(old_parts, shift)
+            if new_parts and (times_changed or moved):
+                try:
+                    self._build_parts([TeacherPartIn(teacher_id=p.teacher_id, start_at=p.start_at, end_at=p.end_at)
+                                       for p in new_parts], new["status"], new["check_in_at"], new["check_out_at"])
+                except Invalid:
+                    raise Invalid("เวลาเข้า–ออกใหม่ไม่ครอบคลุมช่วงเวลาของครู กรุณาแก้ช่วงเวลาของครูด้วย")
+        if new_parts:
+            new["teacher_id"] = new_parts[0].teacher_id
+        parts_changed = parts_summary(new_parts) != parts_summary(old_parts) or (moved and bool(old_parts))
         if new["pay_per_visit"] and new["fee"] is None and "fee" not in provided and new["billable_hours"] and self.settings:
             new["fee"] = (self.settings.visit_rate() * Decimal(new["billable_hours"])).quantize(Decimal("0.01"))
 
         changed = [f for f in EDITABLE if fmt_value(new[f]) != fmt_value(getattr(rec, f))]
-        if not changed:
+        if not changed and not parts_changed:
             raise Invalid("ไม่มีข้อมูลที่เปลี่ยนแปลง")
         for f in changed:
             self._log(rec, f, getattr(rec, f), new[f], data.reason, user_id, now)
             setattr(rec, f, new[f])
+        if parts_changed:
+            if parts_summary(new_parts) != parts_summary(old_parts):
+                self._log(rec, "teachers", parts_summary(old_parts), parts_summary(new_parts), data.reason, user_id, now)
+            self.attendance.set_parts(rec.id, new_parts)
         self._sync(rec, user_id, now, note="แก้ไขการเช็คชื่อ" + (f": {data.reason}" if data.reason else ""))
         return self.attendance.save(rec)
 

@@ -26,7 +26,10 @@ export interface Attendance {
   /** per-visit charge (fee > 0): paid so far and state */
   fee_paid: number | null;
   fee_state: PayStatus | null;
+  /** "Multiple teachers": who taught which part (empty = teacher_id taught all of it) */
+  teachers?: TeacherPart[];
 }
+export interface TeacherPart { teacher_id: number; teacher_name: string | null; start_at: string; end_at: string; hours: number }
 export interface ScanResult {
   action: "check_in" | "check_out" | "duplicate" | "already_checked_out";
   message: string; student: Student; attendance: Attendance; quota: Enrollment | null; warnings: string[];
@@ -62,7 +65,7 @@ export interface Enrollment {
 }
 export interface EndCourse {
   enrollment_id: number; course_name: string; price: number; paid: number; used_units: number; unit: QuotaUnit;
-  unit_price: number; used_value: number; remaining: number; refund: number; owed: number; ended: boolean;
+  unit_price: number; used_value: number; quota_total: number; remaining: number; refund: number; owed: number; ended: boolean;
 }
 export type PayStatus = "paid" | "partial" | "unpaid";
 export const PAY_STATUS: Record<PayStatus, { label: string; variant: "success" | "warning" | "danger" }> = {
@@ -232,4 +235,26 @@ export interface CourseTypePreview {
 export interface CourseTypeChange {
   id: number; no_makeup: boolean; students: number; records: number; earned_change: number;
   changed_by_name: string | null; changed_at: string;
+}
+
+// ---------- Clean up (admin) ----------
+export type CleanupState = "done" | "studying" | "owing" | "open";
+export interface CleanupRow {
+  enrollment_id: number; student_id: number; student_code: string | null; nickname: string | null;
+  status: PackageStatus; state: CleanupState; reason: string; owed: number;
+}
+export interface CleanupCourse {
+  course_id: number; name: string; is_archived: boolean; students: number; done_students: number; blocking_students: number;
+  enrollments: number; checkins: number; payments: number; cash: number; classes: number;
+  first_date: string | null; last_date: string | null; purgeable: boolean; blockers: string[]; rows: CleanupRow[];
+}
+export interface CoursePurge {
+  id: number; course_id: number; course_name: string; students: number; enrollments: number; checkins: number; payments: number;
+  cash: number; earned: number; first_date: string | null; last_date: string | null; backup_file: string | null;
+  excel_file: string | null; purged_by: number; purged_by_name: string | null; purged_at: string;
+}
+export interface PurgeResult { purges: CoursePurge[]; backup_file: string | null; excel_file: string | null; message: string }
+/** What the admin types to delete: the course name, or "ลบ N คอร์ส" for several (same rule as the API). */
+export function purgeConfirmText(names: string[]): string {
+  return names.length === 1 ? names[0] : `ลบ ${names.length} คอร์ส`;
 }

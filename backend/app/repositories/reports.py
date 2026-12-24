@@ -7,8 +7,8 @@ from sqlalchemy import func
 from sqlmodel import col, select
 
 from ..models import (
-    Attendance, AttendanceStatus, Course, Enrollment, LedgerReason, Payment, QuotaLedger, StaffUser, Student, Teacher,
-    TeacherPayAdjustment,
+    Attendance, AttendanceStatus, AttendanceTeacher, Course, CoursePurge, Enrollment, LedgerReason, Payment, PurgedTotal,
+    QuotaLedger, StaffUser, Student, Teacher, TeacherPayAdjustment,
 )
 from .base import BaseRepository
 
@@ -83,6 +83,33 @@ class ReportRepository(BaseRepository[TeacherPayAdjustment]):
         )
         return list(self.session.exec(stmt).all())
 
+    def teacher_parts(self, ids: set[int]) -> dict[int, list[AttendanceTeacher]]:
+        """'Multiple teachers' parts of these check-ins, in time order."""
+        out: dict[int, list[AttendanceTeacher]] = {}
+        if not ids:
+            return out
+        for p in self.session.exec(select(AttendanceTeacher).where(col(AttendanceTeacher.attendance_id).in_(ids))
+                                   .order_by(AttendanceTeacher.start_at, AttendanceTeacher.id)).all():
+            out.setdefault(p.attendance_id, []).append(p)
+        return out
+
+    def usage_for(self, enrollment_ids: set[int]) -> dict[int, list[tuple[int, Decimal]]]:
+        """enrollment id -> (attendance id, units) of every check-in that used it, oldest first."""
+        if not enrollment_ids:
+            return {}
+        rows = self.session.exec(
+            select(QuotaLedger.enrollment_id, Attendance.id, func.sum(QuotaLedger.delta))
+            .join(Attendance, Attendance.id == QuotaLedger.attendance_id)
+            .where(col(QuotaLedger.enrollment_id).in_(enrollment_ids), QuotaLedger.reason == LedgerReason.attend.value)
+            .group_by(QuotaLedger.enrollment_id, Attendance.id, Attendance.attend_date)
+            .order_by(Attendance.attend_date, Attendance.id)
+        ).all()
+        out: dict[int, list[tuple[int, Decimal]]] = {}
+        for eid, aid, total in rows:
+            if Decimal(str(total or 0)) != 0:
+                out.setdefault(eid, []).append((aid, -Decimal(str(total))))
+        return out
+
     def earned_rows(self, start: date, end: date) -> list[tuple[Attendance, Enrollment, Course, Student, Decimal]]:
         """Package units used by attendance dated in [start, end] (net of corrections), one row per attendance."""
         units = func.sum(QuotaLedger.delta)
@@ -122,6 +149,15 @@ class ReportRepository(BaseRepository[TeacherPayAdjustment]):
         if not ids:
             return {}
         return {u.id: u.display_name for u in self.session.exec(select(StaffUser).where(col(StaffUser.id).in_(ids))).all()}
+
+    # ---------- deleted courses (Clean up) ----------
+    def purged_totals(self, start: date, end: date) -> list[PurgedTotal]:
+        return list(self.session.exec(
+            select(PurgedTotal).where(PurgedTotal.day >= start, PurgedTotal.day <= end)
+            .order_by(PurgedTotal.day, PurgedTotal.id)).all())
+
+    def purges_by_id(self) -> dict[int, CoursePurge]:
+        return {p.id: p for p in self.session.exec(select(CoursePurge)).all()}
 
     # ---------- to-do ----------
     def missing_fees(self, limit: int = 200) -> list[tuple[Attendance, Student]]:

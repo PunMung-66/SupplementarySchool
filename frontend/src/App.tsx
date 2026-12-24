@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import {
   Banknote, BookOpen, CalendarRange, GraduationCap, HandCoins, LayoutDashboard, ListChecks, LogOut, Menu, QrCode,
-  Settings, UserCog, Users, Wallet, type LucideIcon,
+  Eraser, Settings, UserCog, Users, Wallet, type LucideIcon,
 } from "lucide-react";
 import { ThemeProvider } from "@/lib/theme";
 import { AuthProvider, useAuth } from "@/lib/auth";
@@ -21,11 +21,13 @@ import TimetablePage from "@/pages/TimetablePage";
 import UsersPage from "@/pages/UsersPage";
 import { CheckinRevenuePage, CourseRevenuePage } from "@/pages/ReportsPages";
 import SettingsPage from "@/pages/SettingsPage";
+import CleanupPage from "@/pages/CleanupPage";
 import TeacherPayPage from "@/pages/TeacherPayPage";
 import PaymentsPage from "@/pages/PaymentsPage";
 import { FeedbackProvider } from "@/components/feedback";
 import { SchoolBrand } from "@/components/SchoolBrand";
 import { useUnassignedCount } from "@/lib/unassigned";
+import { useAppVersion } from "@/lib/version";
 
 type NavItem = { to: string; label: string; icon: LucideIcon; badge?: number };
 
@@ -35,6 +37,7 @@ function Shell() {
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [location.pathname]);
   const unassigned = useUnassignedCount(!!user && user.role !== "teacher");
+  const version = useAppVersion();
   if (loading) return <div className="p-10 text-center text-muted-foreground">Loading…</div>;
   if (!user) return <LoginPage />;
   const isTeacher = user.role === "teacher";
@@ -65,6 +68,7 @@ function Shell() {
           { title: "Admin", items: [
             { to: "/users", label: "Users", icon: UserCog },
             { to: "/settings", label: "Settings", icon: Settings },
+            { to: "/cleanup", label: "Clean up", icon: Eraser },
           ] },
         ] : []),
       ];
@@ -90,6 +94,7 @@ function Shell() {
         <span className="truncate">{user.display_name}</span>
         <Button variant="ghost" size="icon" className="ml-auto" onClick={logout} title="Log out"><LogOut className="h-4 w-4" /></Button>
       </div>
+      {version && <div className="-mt-2 px-2 text-xs text-muted-foreground" title="เวอร์ชันของระบบที่กำลังใช้อยู่">Version {version}</div>}
     </nav>
   );
 
@@ -139,6 +144,7 @@ function Shell() {
               <Route path="/reports/teacher-pay" element={<TeacherPayPage />} />
               <Route path="/users" element={<UsersPage />} />
               <Route path="/settings" element={<SettingsPage />} />
+              <Route path="/cleanup" element={<CleanupPage />} />
             </>
           )}
           <Route path="*" element={<Navigate to="/scan" replace />} />

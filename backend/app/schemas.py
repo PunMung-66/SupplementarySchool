@@ -139,6 +139,21 @@ class ScanIn(BaseModel):
         return self
 
 
+class TeacherPartIn(BaseModel):
+    """One teacher's part of a check-in ("Multiple teachers"). Naive times = Bangkok local time."""
+    teacher_id: int
+    start_at: datetime
+    end_at: datetime
+
+
+class TeacherPartOut(BaseModel):
+    teacher_id: int
+    teacher_name: str | None = None
+    start_at: UTCDateTime
+    end_at: UTCDateTime
+    hours: float
+
+
 class AttendanceOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
@@ -172,6 +187,7 @@ class AttendanceOut(BaseModel):
     teacher_name: str | None = None
     deduct_hours: Hours | None = None  # leave / absence in an hour-based no-make-up course: hours taken
     no_makeup: bool = False  # the course of this record has no make-up classes
+    teachers: list[TeacherPartOut] = []  # "Multiple teachers": who taught which part (empty = teacher_id taught all)
     overflow_hours: Hours | None = None  # hours beyond the course's remaining quota, charged per visit (fee)
     fee_paid: float | None = None  # per-visit charge: paid so far
     fee_state: Literal["paid", "partial", "unpaid"] | None = None
@@ -217,6 +233,7 @@ class ManualAttendanceIn(BaseModel):
     makeup_for_id: int | None = None
     deduct_hours: Decimal | None = Field(default=None, gt=0, le=24)  # leave: default = from its start-end time
     teacher_id: int | None = None  # None = the course's usual teacher (or the one used last time)
+    teachers: list[TeacherPartIn] | None = None  # "Multiple teachers": each teacher's part (replaces teacher_id)
 
 
 class AttendanceEditIn(BaseModel):
@@ -232,6 +249,8 @@ class AttendanceEditIn(BaseModel):
     makeup_for_id: int | None = None
     deduct_hours: Decimal | None = Field(default=None, gt=0, le=24)
     teacher_id: int | None = None
+    teachers: list[TeacherPartIn] | None = None  # set the teacher parts ([] = back to one teacher, teacher_id)
+    attend_date: date | None = None  # move to another day: times (and teacher parts) move with it unless given
 
     @field_validator("reason")
     @classmethod
@@ -801,6 +820,7 @@ class EndCourseOut(BaseModel):
     enrollment_id: int
     course_name: str
     price: float
+    quota_total: float = 0
     paid: float  # received, minus refunds already given
     used_units: float
     unit: str
@@ -934,3 +954,67 @@ class ThemeIn(BaseModel):
 ScanOut.model_rebuild()
 StudentCreate.model_rebuild()
 RevenueOut.model_rebuild()
+
+
+# ======================= Phase 13: clean up =======================
+class CleanupRow(BaseModel):
+    """One student's course (package) in the Clean up page: finished and fully paid, or what still holds it."""
+    enrollment_id: int
+    student_id: int
+    student_code: str | None = None
+    nickname: str | None = None
+    status: str  # package status: active / low / used_up / expired / ended
+    state: Literal["done", "studying", "owing", "open"]
+    reason: str
+    owed: float = 0
+
+
+class CleanupCourseOut(BaseModel):
+    course_id: int
+    name: str
+    is_archived: bool = False
+    students: int = 0
+    done_students: int = 0
+    blocking_students: int = 0
+    enrollments: int = 0
+    checkins: int = 0
+    payments: int = 0
+    cash: float = 0  # received - refunded
+    classes: int = 0  # timetable slots deleted with it
+    first_date: date | None = None
+    last_date: date | None = None
+    purgeable: bool = False
+    blockers: list[str] = []  # course-wide reasons
+    rows: list[CleanupRow] = []
+
+
+class PurgeIn(BaseModel):
+    course_ids: list[int] = Field(min_length=1, max_length=200)
+    confirm: str  # the course name, or "ลบ N คอร์ส" for several
+
+
+class CoursePurgeOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    course_id: int
+    course_name: str
+    students: int
+    enrollments: int
+    checkins: int
+    payments: int
+    cash: Money
+    earned: Money
+    first_date: date | None
+    last_date: date | None
+    backup_file: str | None
+    excel_file: str | None
+    purged_by: int
+    purged_by_name: str | None = None
+    purged_at: UTCDateTime
+
+
+class PurgeOut(BaseModel):
+    purges: list[CoursePurgeOut]
+    backup_file: str | None
+    excel_file: str | None
+    message: str

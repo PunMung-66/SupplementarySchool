@@ -11,7 +11,10 @@ RUN npm run build
 
 # ---- 2. runtime ----
 FROM python:3.13-slim AS app
-ENV PYTHONDONTWRITEBYTECODE=1 \
+# the version shown in the sidebar: CI passes the git tag (v1.1.0) or master-<sha>
+ARG APP_VERSION=dev
+ENV APP_VERSION=${APP_VERSION} \
+    PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     TZ=Asia/Bangkok \

@@ -595,6 +595,49 @@ Migration 0011 (runs by itself in Docker). Every existing course stays "make-up 
   after 7 days and are all wiped at Log out. Photos are not kept in drafts.
 - Cameras need https (or localhost) and the browser's permission to use the camera.
 
+## Phase 12: several classes a day, several teachers, copy / move check-ins
+
+- **The same course more than once a day** (09–11 and 16–18): after a check-out, the next scan is a new check-in
+  ("รอบที่ 2 วันนี้") and takes from the course again. A scan while a check-in is open checks out; a double scan
+  within `APP_DUPLICATE_SCAN_SECONDS` books nothing. Two check-ins of one student can't overlap in time.
+- **Multiple teachers (หลายครู)** in a check-in (Edit / Manual check-in / Copy): a row per teacher with the time
+  they taught (inside the check-in's in–out, no overlaps, breaks allowed). Quota and revenue still come from the
+  whole check-in. Teacher pay per part: an hourly teacher gets the hours of their part, a per-session teacher one
+  whole session; time nobody covers has no teacher pay. Earned revenue is split between the teachers by time.
+  Stored in `attendance_teachers` (migration 0013); check-ins with one teacher are unchanged.
+- **Dashboard, one student picked:** each day shows its check-ins ("16:00–17:00 course · teacher", green present,
+  orange leave, red absent). Right-click → **Copy check-in**, then click the day to paste (a new check-in, takes
+  from the course). **Drag** a check-in to another day = **move** it (for a wrong day; nothing taken again). Both
+  open a small window to change the times or teachers first; a day still to come is refused. Phones: the Copy /
+  Move buttons in the check-in lists.
+
+## Phase 13: Clean up (delete finished courses)
+
+- **Admin → Clean up** lists every course: how many students finished and paid in full, and who still holds it and
+  why (still studying, money owed, not checked out). "Finished" = End course, used up, or expired.
+- A course can be deleted only when every student's course of it is finished and fully paid (or it has no
+  students). Several at once: tick them, **Download Excel** (a copy of everything that goes), **Delete selected**,
+  type the course name (or "ลบ N คอร์ส") to confirm.
+- Deleting removes the course, its student courses, their check-ins, quota rows, payments / refunds and its
+  timetable slots. Students stay. Before that the database is backed up to `data/backups/cleanup-<time>.db`
+  and an Excel copy is written next to it (`cleanup-<time>.xlsx`): restore from those if needed.
+- The money reports keep their totals: before deleting, the reports are worked out with and without the
+  course and the difference is kept per day / course / teacher (`purged_totals`, migration 0014). Teacher pay
+  shows one summary line per teacher and course ("สรุปจากคอร์สที่ลบแล้ว"); single check-in lines are gone.
+- Size: SQLite is fine for years here (about 10-20 MB a year at 50 check-ins a day); Clean up is for tidy lists.
+
+## Phase 14: exact course money, version number
+
+- Money from a course is always price x used / quota, rounded to satang only at the end: 7,000 ฿ / 24 hrs used
+  in full is exactly 7,000 ฿ (it used to be 24 x 291.67 = 7,000.08 and showed 0.08 ฿ owed). Paid units,
+  money owed, End course, Payments coverage, revenue reports and Clean up all use the same helpers
+  (`app/services/money.py`: `value_of`, `units_for`, `allocate`). Per check-in amounts are cut from the
+  package's running total, so the check-ins of one course add up to its price to the satang.
+- End course shows "เรียนไป 24 ชม. จาก 24 ชม. (ใช้ครบ = ราคาคอร์ส)"; the price per hour is only a hint.
+- The sidebar shows the running version under the user name. CI builds the image with
+  `APP_VERSION` = the git tag (`v1.1.0`) or `<branch>-<sha>`; run from source it shows `dev`.
+  `/api/health` returns it (`{"ok": true, "version": "v1.1.0"}`). Nothing to update by hand: push a tag.
+
 ## Deploy without Docker (Linux service)
 
 The Docker way above ("Deploy to the server") is recommended. Without Docker:

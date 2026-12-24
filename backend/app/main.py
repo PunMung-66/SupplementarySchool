@@ -5,13 +5,13 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import settings
-from .controllers import attendance, auth, courses, dashboard, payments, reports, schedule, settings as settings_ctl, students
+from .controllers import attendance, auth, cleanup, courses, dashboard, payments, reports, schedule, settings as settings_ctl, students
 from .errors import DomainError
 
 
 def create_app() -> FastAPI:
     app = FastAPI(title="KM Attendance", version="0.1.0")
-    for r in (auth.router, students.router, courses.router, schedule.router, payments.router, reports.router, attendance.router, dashboard.router, settings_ctl.router):
+    for r in (auth.router, students.router, courses.router, schedule.router, payments.router, reports.router, attendance.router, dashboard.router, settings_ctl.router, cleanup.router):
         app.include_router(r)
 
     @app.exception_handler(DomainError)
@@ -20,7 +20,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/health")
     def health():
-        return {"ok": True}
+        return {"ok": True, "version": settings.version}
 
     # Production: serve the built React app on the same port.
     dist = Path(settings.frontend_dist)
