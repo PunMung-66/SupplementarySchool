@@ -180,14 +180,21 @@ Nightly at 02:30 on the server (`crontab -e`):
 The folder is still on the same disk as the database: copy it off the machine as well, for example to Google
 Drive with `rclone sync /opt/kru-muay/backups gdrive:kru-muay-backups` in the same cron, or to a USB disk.
 
-Restore: stop the app, copy the database back in (and the photos if needed), start again.
+Restore: stop the app, delete the old `app.db-wal` / `app.db-shm` (left over if the app stopped badly, they
+would be replayed onto the restored file), copy the database back in (and the photos if needed), start again.
+A `cleanup-<time>.db` (made before a Clean up delete) is restored the same way.
 
 ```bash
 docker compose stop app
+docker compose run --rm --no-deps --entrypoint sh app -c "rm -f data/app.db-wal data/app.db-shm"
 docker compose cp backups/app-20261222-023000-nightly.db app:/app/backend/data/app.db
 docker compose run --rm --no-deps --entrypoint sh app -c "tar -xzf data/backups/files-20261222-023000-nightly.tar.gz -C data"   # photos + logo
 docker compose start app
 ```
+
+**กู้ข้อมูล:** หยุดแอป → ลบไฟล์ `app.db-wal` กับ `app.db-shm` เก่าทิ้งก่อน (ถ้าแอปดับกลางคันไฟล์นี้อาจค้าง แล้วจะไปทับข้อมูลที่กู้มา)
+→ copy ไฟล์ backup `.db` กลับเป็น `app.db` → ถ้าต้องการรูปด้วยให้แตกไฟล์ `files-....tar.gz` → เปิดแอป ตามคำสั่ง 5 บรรทัดด้านบน
+(ไฟล์ `cleanup-....db` ที่ได้ตอนลบคอร์สใน Clean up ก็กู้แบบเดียวกัน)
 
 On the dev machine (`docker-compose.yml` in the repo root) there is no bind mount: the backups stay in the volume,
 copy them out with `docker compose cp app:/app/backend/data/backups ./backups`.
