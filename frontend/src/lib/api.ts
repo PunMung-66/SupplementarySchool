@@ -26,7 +26,10 @@ export interface Attendance {
   /** per-visit charge (fee > 0): paid so far and state */
   fee_paid: number | null;
   fee_state: PayStatus | null;
+  /** "Multiple teachers": who taught which part (empty = teacher_id taught all of it) */
+  teachers?: TeacherPart[];
 }
+export interface TeacherPart { teacher_id: number; teacher_name: string | null; start_at: string; end_at: string; hours: number }
 export interface ScanResult {
   action: "check_in" | "check_out" | "duplicate" | "already_checked_out";
   message: string; student: Student; attendance: Attendance; quota: Enrollment | null; warnings: string[];

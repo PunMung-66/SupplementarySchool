@@ -7,7 +7,7 @@ from sqlalchemy import func
 from sqlmodel import col, select
 
 from ..models import (
-    Attendance, AttendanceStatus, Course, Enrollment, LedgerReason, Payment, QuotaLedger, StaffUser, Student, Teacher,
+    Attendance, AttendanceStatus, AttendanceTeacher, Course, Enrollment, LedgerReason, Payment, QuotaLedger, StaffUser, Student, Teacher,
     TeacherPayAdjustment,
 )
 from .base import BaseRepository
@@ -82,6 +82,16 @@ class ReportRepository(BaseRepository[TeacherPayAdjustment]):
             .order_by(Attendance.attend_date, col(Attendance.check_in_at), Attendance.id)
         )
         return list(self.session.exec(stmt).all())
+
+    def teacher_parts(self, ids: set[int]) -> dict[int, list[AttendanceTeacher]]:
+        """'Multiple teachers' parts of these check-ins, in time order."""
+        out: dict[int, list[AttendanceTeacher]] = {}
+        if not ids:
+            return out
+        for p in self.session.exec(select(AttendanceTeacher).where(col(AttendanceTeacher.attendance_id).in_(ids))
+                                   .order_by(AttendanceTeacher.start_at, AttendanceTeacher.id)).all():
+            out.setdefault(p.attendance_id, []).append(p)
+        return out
 
     def earned_rows(self, start: date, end: date) -> list[tuple[Attendance, Enrollment, Course, Student, Decimal]]:
         """Package units used by attendance dated in [start, end] (net of corrections), one row per attendance."""

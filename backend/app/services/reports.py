@@ -15,6 +15,9 @@ Teacher pay (Phase 7: from check-ins, not from the timetable), counting only day
   'hour' teachers get billable hours x rate, 'session' teachers get the rate per check-in.
   So a group of 5 students for 2 hours pays 10 hours (counted per student, like the paper notebook).
 - a check-in without a check-out yet has no hours: listed, paid 0 until fixed
+- "Multiple teachers": one line per teacher of the check-in, with the hours of that teacher's part(s)
+  (`teacher_shares` / `pay_for_checkin`: a per-session teacher still gets one whole session). The earned value of
+  the check-in is split between its teachers by time; time no teacher covers is the school's.
 - plus manual adjustments (bonus / deduction) that are not voided; in the revenue report only for whole months in range
 """
 
@@ -64,6 +67,34 @@ def pay_for_checkin(teacher: Teacher, hours: Decimal | None) -> Decimal | None:
     if hours is None:
         return None
     return Decimal(hours) * rate
+
+
+def part_hours(parts) -> Decimal:
+    """Hours of one teacher's part(s) of a check-in, rounded like check-ins (nearest 0.5 h)."""
+    from .attendance import round_half_hours
+    return round_half_hours(sum((p.end_at - p.start_at for p in parts), timedelta(0)))
+
+
+def teacher_shares(rec, parts) -> list[tuple[int | None, Decimal]]:
+    """How a check-in's earned value is split between teachers: (teacher_id or None = school, fraction)."""
+    if not parts:
+        return [(rec.teacher_id, Decimal(1))]
+    secs: dict[int, Decimal] = defaultdict(lambda: ZERO)
+    for p in parts:
+        secs[p.teacher_id] += Decimal(int((p.end_at - p.start_at).total_seconds()))
+    # out of the hours billed (as rounded on the check-in); parts covering more than that share all of it
+    if rec.billable_hours is not None:
+        total = Decimal(rec.billable_hours) * 3600
+    elif rec.check_in_at and rec.check_out_at:
+        total = Decimal(int((rec.check_out_at - rec.check_in_at).total_seconds()))
+    else:
+        total = ZERO
+    total = max(total, sum(secs.values(), ZERO))
+    out = [(tid, s / total) for tid, s in secs.items()] if total > 0 else [(parts[0].teacher_id, Decimal(1))]
+    rest = Decimal(1) - sum((f for _, f in out), ZERO)
+    if rest > 0:
+        out.append((None, rest))
+    return out
 
 
 class _Acc:
@@ -120,8 +151,20 @@ class ReportService:
                                      student_code=st.student_code, nickname=st.nickname, course_name=None,
                                      teacher_name=tname, ref_id=p.id, note=p.note or rec.note))
             add(d, None, tname, "fees", Decimal(p.amount), True)
-        for rec, st, _course in self.reports.visit_fees(start, end):
-            add(rec.attend_date, None, teachers.get(rec.teacher_id), "earned", Decimal(rec.fee))  # earned the day of the visit
+        fee_rows = self.reports.visit_fees(start, end)
+        earned = self.reports.earned_rows(start, end)
+        parts = self.reports.teacher_parts({r.id for r, *_ in fee_rows} | {r.id for r, *_ in earned})
+
+        def add_split(rec, course: str | None, amount: Decimal) -> None:
+            shares = teacher_shares(rec, parts.get(rec.id, []))
+            left = amount
+            for i, (tid, frac) in enumerate(shares):
+                part = left if i == len(shares) - 1 else amount * frac
+                left -= part
+                add(rec.attend_date, course, teachers.get(tid), "earned", part)
+
+        for rec, st, _course in fee_rows:
+            add_split(rec, None, Decimal(rec.fee))  # earned the day of the visit
         for row, enr, st, course, _ in self.reports.refunds(t_from, t_to):
             d, tname = local_date(row.created_at), None
             lines.append(RevenueLine(date=d, kind="refund", amount=-money(row.amount), student_id=st.id,
@@ -131,9 +174,8 @@ class ReportService:
         lines.sort(key=lambda x: (x.date, x.kind, x.ref_id))
 
         # earned: units used x unit price
-        for rec, enr, course, st, units in self.reports.earned_rows(start, end):
-            value = units * unit_price(enr.price, enr.quota_total)
-            add(rec.attend_date, course.name, teachers.get(rec.teacher_id), "earned", value)
+        for rec, enr, course, st, units in earned:
+            add_split(rec, course.name, units * unit_price(enr.price, enr.quota_total))
 
         # teacher pay + hours taught for the same days (up to today)
         until = min(end, local_date(now))
@@ -273,17 +315,30 @@ class ReportService:
             return []
         teachers = {t.id: t for t in self.teachers.list(archived=True)}
         out: list[tuple[int, PayLine]] = []
-        for rec, st, course_name in self.reports.taught_checkins(first, until):
-            hours = Decimal(rec.billable_hours) if rec.billable_hours is not None else None
-            amount = pay_for_checkin(teachers[rec.teacher_id], hours)
-            out.append((rec.teacher_id, PayLine(
-                date=rec.attend_date, attendance_id=rec.id, student_id=st.id, student_code=st.student_code,
-                nickname=st.nickname, course_name=course_name or NO_COURSE,
-                check_in=f"{to_local(rec.check_in_at):%H:%M}" if rec.check_in_at else None,
-                check_out=f"{to_local(rec.check_out_at):%H:%M}" if rec.check_out_at else None,
-                hours=float(hours or 0), amount=money(amount or 0), paid=amount is not None,
-                note=rec.note if amount is not None else "ยังไม่สแกนออก - ยังคิดค่าสอนไม่ได้",
-            )))
+        rows = self.reports.taught_checkins(first, until)
+        all_parts = self.reports.teacher_parts({rec.id for rec, *_ in rows})
+        for rec, st, course_name in rows:
+            parts = all_parts.get(rec.id, [])
+            if parts:  # several teachers: one line each, the hours of that teacher's part(s)
+                by_teacher: dict[int, list] = defaultdict(list)
+                for p in parts:
+                    by_teacher[p.teacher_id].append(p)
+                pieces = [(tid, ps[0].start_at, ps[-1].end_at, part_hours(ps)) for tid, ps in by_teacher.items()]
+            else:
+                hours = Decimal(rec.billable_hours) if rec.billable_hours is not None else None
+                pieces = [(rec.teacher_id, rec.check_in_at, rec.check_out_at, hours)]
+            for tid, t_in, t_out, hours in pieces:
+                amount = pay_for_checkin(teachers[tid], hours)
+                note = rec.note if amount is not None else "ยังไม่สแกนออก - ยังคิดค่าสอนไม่ได้"
+                if parts:
+                    note = "สอนร่วมกับครูคนอื่น (หลายครู)" + (f" · {rec.note}" if rec.note else "")
+                out.append((tid, PayLine(
+                    date=rec.attend_date, attendance_id=rec.id, student_id=st.id, student_code=st.student_code,
+                    nickname=st.nickname, course_name=course_name or NO_COURSE,
+                    check_in=f"{to_local(t_in):%H:%M}" if t_in else None,
+                    check_out=f"{to_local(t_out):%H:%M}" if t_out else None,
+                    hours=float(hours or 0), amount=money(amount or 0), paid=amount is not None, note=note,
+                )))
         return out
 
     def teacher_pay(self, year: int, month: int, now: datetime) -> PayReportOut:

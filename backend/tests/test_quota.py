@@ -269,21 +269,27 @@ def test_two_classes_same_day_two_packages(client, clock, carded_student, make_c
     clock.advance(hours=2)
     assert scan(client, token)["action"] == "check_out"
     clock.advance(minutes=5)
-    assert scan(client, token)["action"] == "already_checked_out"
+    r5 = scan(client, token)  # a third class: both courses were used today -> staff choose
+    assert r5["action"] == "check_in" and r5["attendance"]["unassigned"]
     assert pkg(client, math["id"])["remaining"] == 9 and pkg(client, eng["id"])["remaining"] == 18
+    client.delete(f"/api/attendance/{r5['attendance']['id']}")
     day = client.get("/api/dashboard/day", params={"day": "2026-12-21"}).json()
     assert len(day["records"]) == 2 and day["present"] == 2
     assert {r["course_name"] for r in day["records"]} == {"คณิต", "อังกฤษ"}
 
 
-def test_same_package_same_day_conflict_but_other_package_ok(client, make_student, make_course, sell):
+def test_same_course_twice_a_day_but_never_at_the_same_time(client, make_student, make_course, sell):
     s = make_student()
     e1 = sell(s["id"], make_course(name="A")["id"])
     e2 = sell(s["id"], make_course(name="B")["id"])
-    body = dict(student_id=s["id"], attend_date="2026-12-20", status="present", check_in_at="2026-12-20T10:00:00")
-    assert manual(client, **body, enrollment_id=e1["id"]).status_code == 201
-    assert manual(client, **body, enrollment_id=e1["id"]).status_code == 409
-    assert manual(client, **body, enrollment_id=e2["id"]).status_code == 201
+    day = dict(student_id=s["id"], attend_date="2026-12-20", status="present")
+    morning = dict(check_in_at="2026-12-20T09:00:00", check_out_at="2026-12-20T11:00:00")
+    assert manual(client, **day, **morning, enrollment_id=e1["id"]).status_code == 201
+    r = manual(client, **day, check_in_at="2026-12-20T10:00:00", check_out_at="2026-12-20T12:00:00", enrollment_id=e2["id"])
+    assert r.status_code == 409 and "ซ้อน" in r.json()["detail"]  # one student, two places at once
+    r = manual(client, **day, check_in_at="2026-12-20T16:00:00", check_out_at="2026-12-20T18:00:00", enrollment_id=e1["id"])
+    assert r.status_code == 201  # the same course again in the afternoon
+    assert pkg(client, e1["id"])["remaining"] == 8
 
 
 def test_duplicate_guard_still_applies_with_packages(client, clock, carded_student, make_course, sell):

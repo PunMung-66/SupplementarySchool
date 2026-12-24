@@ -108,6 +108,20 @@ class Attendance(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow)
 
 
+class AttendanceTeacher(SQLModel, table=True):
+    """Several teachers in one check-in ("Multiple teachers"): who taught which part of it.
+    Without these rows the check-in's teacher_id taught all of it. With them, teacher_id is the first of them
+    (for lists and search) and teacher pay comes from these parts; time no part covers is the school's."""
+
+    __tablename__ = "attendance_teachers"
+
+    id: int | None = Field(default=None, primary_key=True)
+    attendance_id: int = Field(foreign_key="attendance.id", index=True)
+    teacher_id: int = Field(foreign_key="teachers.id", index=True)
+    start_at: datetime
+    end_at: datetime
+
+
 class AttendanceEdit(SQLModel, table=True):
     __tablename__ = "attendance_edits"
 

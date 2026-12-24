@@ -139,6 +139,21 @@ class ScanIn(BaseModel):
         return self
 
 
+class TeacherPartIn(BaseModel):
+    """One teacher's part of a check-in ("Multiple teachers"). Naive times = Bangkok local time."""
+    teacher_id: int
+    start_at: datetime
+    end_at: datetime
+
+
+class TeacherPartOut(BaseModel):
+    teacher_id: int
+    teacher_name: str | None = None
+    start_at: UTCDateTime
+    end_at: UTCDateTime
+    hours: float
+
+
 class AttendanceOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
@@ -172,6 +187,7 @@ class AttendanceOut(BaseModel):
     teacher_name: str | None = None
     deduct_hours: Hours | None = None  # leave / absence in an hour-based no-make-up course: hours taken
     no_makeup: bool = False  # the course of this record has no make-up classes
+    teachers: list[TeacherPartOut] = []  # "Multiple teachers": who taught which part (empty = teacher_id taught all)
     overflow_hours: Hours | None = None  # hours beyond the course's remaining quota, charged per visit (fee)
     fee_paid: float | None = None  # per-visit charge: paid so far
     fee_state: Literal["paid", "partial", "unpaid"] | None = None
@@ -217,6 +233,7 @@ class ManualAttendanceIn(BaseModel):
     makeup_for_id: int | None = None
     deduct_hours: Decimal | None = Field(default=None, gt=0, le=24)  # leave: default = from its start-end time
     teacher_id: int | None = None  # None = the course's usual teacher (or the one used last time)
+    teachers: list[TeacherPartIn] | None = None  # "Multiple teachers": each teacher's part (replaces teacher_id)
 
 
 class AttendanceEditIn(BaseModel):
@@ -232,6 +249,8 @@ class AttendanceEditIn(BaseModel):
     makeup_for_id: int | None = None
     deduct_hours: Decimal | None = Field(default=None, gt=0, le=24)
     teacher_id: int | None = None
+    teachers: list[TeacherPartIn] | None = None  # set the teacher parts ([] = back to one teacher, teacher_id)
+    attend_date: date | None = None  # move to another day: times (and teacher parts) move with it unless given
 
     @field_validator("reason")
     @classmethod

@@ -7,6 +7,7 @@ import { useTeachers } from "@/lib/useTeachers";
 import { notifyAttendanceChanged } from "@/lib/unassigned";
 import { useFeedback } from "@/components/feedback";
 import { Trash2 } from "lucide-react";
+import { partRowsOf, partsBody, TeacherPicker, type PartRow } from "@/components/TeacherParts";
 import { Button } from "@/components/ui/button";
 import { DateInput, Field, Input, RequiredNote, Select } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -50,6 +51,9 @@ export function EditAttendanceDialog({ record, onClose, onSaved }: { record: Att
   const { toast } = useFeedback();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const oldRows = partRowsOf(record);
+  const [multi, setMulti] = useState(oldRows.length > 0);
+  const [rows, setRows] = useState<PartRow[]>(oldRows);
 
   useEffect(() => {
     api<Enrollment[]>(`/api/students/${record.student_id}/enrollments`).then(setPackages).catch(() => {});
@@ -60,10 +64,20 @@ export function EditAttendanceDialog({ record, onClose, onSaved }: { record: Att
 
   async function submit(e: FormEvent) {
     e.preventDefault();
+    const body = buildEditPayload(record, multi ? { ...form, teacher: String(record.teacher_id ?? "") } : form);
+    if (form.status === "present" && multi) {
+      const p = partsBody((form.check_in || record.attend_date).slice(0, 10), rows);
+      if ("error" in p) { setError(p.error); return; }
+      if (JSON.stringify(rows) !== JSON.stringify(oldRows)) body.teachers = p.parts;
+    } else if (oldRows.length) {
+      body.teachers = [];
+      if (form.teacher !== "") body.teacher_id = Number(form.teacher);
+      else body.teacher_id = null;
+    }
     setBusy(true);
     setError("");
     try {
-      await api(`/api/attendance/${record.id}`, { method: "PATCH", json: buildEditPayload(record, form) });
+      await api(`/api/attendance/${record.id}`, { method: "PATCH", json: body });
       notifyAttendanceChanged();
       toast("Saved");
       onSaved();
@@ -132,9 +146,16 @@ export function EditAttendanceDialog({ record, onClose, onSaved }: { record: Att
               <Input type="number" min="0" value={form.fee} onChange={(e) => setForm({ ...form, fee: e.target.value })} />
             </Field>
           ) : <div />}
-          <Field label="Teacher" hint="ครูที่สอนครั้งนี้ (ครูสอนแทน = เลือกคนนั้น)">
-            <TeacherSelect teachers={teachers} value={form.teacher} onChange={(v) => setForm({ ...form, teacher: v })} />
-          </Field>
+          {form.status === "present" ? (
+            <Field label="Teacher" hint={multi ? undefined : "ครูที่สอนครั้งนี้ (ครูสอนแทน = เลือกคนนั้น)"} className={multi ? "sm:col-span-2" : undefined}>
+              <TeacherPicker teachers={teachers} multi={multi} onMulti={setMulti} teacher={form.teacher} onTeacher={(v) => setForm({ ...form, teacher: v })}
+                rows={rows} onRows={setRows} from={form.check_in.slice(11, 16)} to={form.check_out.slice(11, 16)} />
+            </Field>
+          ) : (
+            <Field label="Teacher" hint="ครูที่สอนครั้งนี้ (ครูสอนแทน = เลือกคนนั้น)">
+              <TeacherSelect teachers={teachers} value={form.teacher} onChange={(v) => setForm({ ...form, teacher: v })} />
+            </Field>
+          )}
           <Field label="Note" className="sm:col-span-2"><Input value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} /></Field>
           {error && <p className="text-sm text-destructive sm:col-span-2">{error}</p>}
           <div className="flex justify-between gap-2 sm:col-span-2">
@@ -163,6 +184,8 @@ export function ManualCheckinDialog({ defaultDate, onClose, onSaved }: { default
   const [pkg, setPkg] = useState("auto");
   const [fee, setFee] = useState("");
   const [teacher, setTeacher] = useState("");
+  const [multi, setMulti] = useState(false);
+  const [rows, setRows] = useState<PartRow[]>([]);
   const teachers = useTeachers();
   const { toast } = useFeedback();
   const [leaves, setLeaves] = useState<Attendance[]>([]);
@@ -203,6 +226,12 @@ export function ManualCheckinDialog({ defaultDate, onClose, onSaved }: { default
     if (!day) { setError("กรุณากรอกวันที่"); return; }
     if (status === "present" && !cin) { setError("กรุณากรอกเวลาเข้า"); return; }
     if (needLeaveTime && (!cin || !cout)) { setError("กรุณาใส่ช่วงเวลาที่ลา (เวลาเริ่ม และเวลาจบ)"); return; }
+    let parts: { teacher_id: number; start_at: string; end_at: string }[] | null = null;
+    if (status === "present" && multi) {
+      const p = partsBody(day, rows);
+      if ("error" in p) { setError(p.error); return; }
+      parts = p.parts;
+    }
     setBusy(true);
     setError("");
     try {
@@ -213,7 +242,8 @@ export function ManualCheckinDialog({ defaultDate, onClose, onSaved }: { default
           enrollment_id: pkg !== "auto" && pkg !== "none" ? Number(pkg) : null,
           no_package: pkg === "none",
           fee: fee === "" ? null : Number(fee),
-          teacher_id: teacher ? Number(teacher) : null,
+          teacher_id: teacher && !parts ? Number(teacher) : null,
+          teachers: parts,
           makeup_for_id: status === "present" && makeupFor ? Number(makeupFor) : null,
           check_in_at: cin && (status === "present" || cout) ? `${day}T${cin}:00` : null,
           check_out_at: cout && cin ? `${day}T${cout}:00` : null,
@@ -287,8 +317,19 @@ export function ManualCheckinDialog({ defaultDate, onClose, onSaved }: { default
             {pkg === "none" ? (
               <Field label="Fee (฿)" hint="ว่าง = อัตรารายชั่วโมง × ชั่วโมง"><Input type="number" min="0" value={fee} onChange={(e) => setFee(e.target.value)} /></Field>
             ) : <div />}
-            <Field label="Teacher" hint="ว่าง = ครูประจำคอร์ส"><TeacherSelect teachers={teachers} value={teacher} onChange={setTeacher} /></Field>
+            {!(status === "present" && multi) && (
+              <Field label="Teacher" hint="ว่าง = ไม่ระบุ (School · ไม่มีค่าสอน)">
+                {status === "present"
+                  ? <TeacherPicker teachers={teachers} multi={false} onMulti={setMulti} teacher={teacher} onTeacher={setTeacher} rows={rows} onRows={setRows} from={cin} to={cout} />
+                  : <TeacherSelect teachers={teachers} value={teacher} onChange={setTeacher} />}
+              </Field>
+            )}
           </div>
+          {status === "present" && multi && (
+            <Field label="Teachers">
+              <TeacherPicker teachers={teachers} multi onMulti={setMulti} teacher={teacher} onTeacher={setTeacher} rows={rows} onRows={setRows} from={cin} to={cout} />
+            </Field>
+          )}
           {status === "present" && leaves.length > 0 && (
             <Field label="Make-up for a leave day">
               <Select value={makeupFor} onChange={(e) => setMakeupFor(e.target.value)}>
