@@ -820,6 +820,7 @@ class EndCourseOut(BaseModel):
     enrollment_id: int
     course_name: str
     price: float
+    quota_total: float = 0
     paid: float  # received, minus refunds already given
     used_units: float
     unit: str

@@ -93,6 +93,23 @@ class ReportRepository(BaseRepository[TeacherPayAdjustment]):
             out.setdefault(p.attendance_id, []).append(p)
         return out
 
+    def usage_for(self, enrollment_ids: set[int]) -> dict[int, list[tuple[int, Decimal]]]:
+        """enrollment id -> (attendance id, units) of every check-in that used it, oldest first."""
+        if not enrollment_ids:
+            return {}
+        rows = self.session.exec(
+            select(QuotaLedger.enrollment_id, Attendance.id, func.sum(QuotaLedger.delta))
+            .join(Attendance, Attendance.id == QuotaLedger.attendance_id)
+            .where(col(QuotaLedger.enrollment_id).in_(enrollment_ids), QuotaLedger.reason == LedgerReason.attend.value)
+            .group_by(QuotaLedger.enrollment_id, Attendance.id, Attendance.attend_date)
+            .order_by(Attendance.attend_date, Attendance.id)
+        ).all()
+        out: dict[int, list[tuple[int, Decimal]]] = {}
+        for eid, aid, total in rows:
+            if Decimal(str(total or 0)) != 0:
+                out.setdefault(eid, []).append((aid, -Decimal(str(total))))
+        return out
+
     def earned_rows(self, start: date, end: date) -> list[tuple[Attendance, Enrollment, Course, Student, Decimal]]:
         """Package units used by attendance dated in [start, end] (net of corrections), one row per attendance."""
         units = func.sum(QuotaLedger.delta)

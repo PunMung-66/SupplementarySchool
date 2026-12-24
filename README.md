@@ -626,6 +626,18 @@ Migration 0011 (runs by itself in Docker). Every existing course stays "make-up 
   shows one summary line per teacher and course ("สรุปจากคอร์สที่ลบแล้ว"); single check-in lines are gone.
 - Size: SQLite is fine for years here (about 10-20 MB a year at 50 check-ins a day); Clean up is for tidy lists.
 
+## Phase 14: exact course money, version number
+
+- Money from a course is always price x used / quota, rounded to satang only at the end: 7,000 ฿ / 24 hrs used
+  in full is exactly 7,000 ฿ (it used to be 24 x 291.67 = 7,000.08 and showed 0.08 ฿ owed). Paid units,
+  money owed, End course, Payments coverage, revenue reports and Clean up all use the same helpers
+  (`app/services/money.py`: `value_of`, `units_for`, `allocate`). Per check-in amounts are cut from the
+  package's running total, so the check-ins of one course add up to its price to the satang.
+- End course shows "เรียนไป 24 ชม. จาก 24 ชม. (ใช้ครบ = ราคาคอร์ส)"; the price per hour is only a hint.
+- The sidebar shows the running version under the user name. CI builds the image with
+  `APP_VERSION` = the git tag (`v1.1.0`) or `<branch>-<sha>`; run from source it shows `dev`.
+  `/api/health` returns it (`{"ok": true, "version": "v1.1.0"}`). Nothing to update by hand: push a tag.
+
 ## Deploy without Docker (Linux service)
 
 The Docker way above ("Deploy to the server") is recommended. Without Docker:

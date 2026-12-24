@@ -65,7 +65,7 @@ export interface Enrollment {
 }
 export interface EndCourse {
   enrollment_id: number; course_name: string; price: number; paid: number; used_units: number; unit: QuotaUnit;
-  unit_price: number; used_value: number; remaining: number; refund: number; owed: number; ended: boolean;
+  unit_price: number; used_value: number; quota_total: number; remaining: number; refund: number; owed: number; ended: boolean;
 }
 export type PayStatus = "paid" | "partial" | "unpaid";
 export const PAY_STATUS: Record<PayStatus, { label: string; variant: "success" | "warning" | "danger" }> = {

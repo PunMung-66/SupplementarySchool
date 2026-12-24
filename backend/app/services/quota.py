@@ -27,7 +27,7 @@ from ..repositories.schedule import ClassRepository, TeacherRepository
 from ..repositories.students import StudentRepository
 from ..schemas import EndCourseOut, EnrollmentCreate, EnrollmentOut, EnrollmentUpdate, LedgerOut, QuotaAdjustIn, RemoveOut
 from ..timeutil import local_date, local_tz, to_utc
-from .money import r2, summarize
+from .money import r2, summarize, value_of
 
 LOW_THRESHOLD = Decimal(2)
 ZERO = Decimal(0)
@@ -319,10 +319,11 @@ class QuotaService:
         d = self.describe([enr], now)[0]
         net = Decimal(str(d.paid_total)) - Decimal(str(d.refunded))
         used_units = self.payments.used_units({enr.id}).get(enr.id, ZERO) if self.payments else Decimal(str(d.used))
-        used_value = (Decimal(used_units) * Decimal(str(d.unit_price))).quantize(Decimal("0.01"))
+        used_value = value_of(enr.price, enr.quota_total, used_units)  # never via the rounded unit price
         diff = net - used_value
         return EndCourseOut(
-            enrollment_id=enr.id, course_name=d.course_name, price=d.price, paid=float(net), used_units=float(used_units),
+            enrollment_id=enr.id, course_name=d.course_name, price=d.price, quota_total=float(enr.quota_total),
+            paid=float(net), used_units=float(used_units),
             unit=d.quota_unit, unit_price=d.unit_price, used_value=float(used_value), remaining=max(d.remaining, 0),
             refund=float(max(diff, ZERO)), owed=float(max(-diff, ZERO)), ended=enr.ended_at is not None,
         )

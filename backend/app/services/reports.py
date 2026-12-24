@@ -40,7 +40,7 @@ from ..schemas import (
     RevenueLine, RevenueOut, TeacherPayOut, VoidIn,
 )
 from ..timeutil import local_date
-from .money import fifo, summarize, unit_price
+from .money import allocate, fifo, summarize
 from .search import matches
 from .payments import PaymentService
 from .quota import QuotaService, day_start
@@ -178,9 +178,10 @@ class ReportService:
             add(d, course.name, None, "refunds", -Decimal(row.amount), 1)
         lines.sort(key=lambda x: (x.date, x.kind, x.ref_id))
 
-        # earned: units used x unit price
+        # earned: units used x unit price, cut from each package's running total (adds up to the price exactly)
+        values = self._checkin_values({enr.id: enr for _, enr, *_ in earned}.values())
         for rec, enr, course, st, units in earned:
-            value = units * unit_price(enr.price, enr.quota_total)
+            value = values[enr.id].get(rec.id, ZERO)
             add_split(rec, course.name, value)
             add(rec.attend_date, course.name, None, "bc_earned", value, 1)
 
@@ -247,6 +248,11 @@ class ReportService:
         if end < start or (end - start).days > MAX_DAYS:
             raise Invalid("ช่วงวันที่ไม่ถูกต้อง")
 
+    def _checkin_values(self, enrollments) -> dict[int, dict[int, Decimal]]:
+        """enrollment id -> attendance id -> money earned by that check-in (over the package's whole history)."""
+        usage = self.reports.usage_for({e.id for e in enrollments})
+        return {e.id: allocate(e.price, e.quota_total, usage.get(e.id, [])) for e in enrollments}
+
     def _coverage_states(self, enrollment_ids: set[int]) -> dict[int, str]:
         """attendance_id -> paid / partial / unpaid, by FIFO over each package's whole history."""
         if not self.payments or not enrollment_ids:
@@ -258,7 +264,7 @@ class ReportService:
         out: dict[int, str] = {}
         for eid, enr in enrs.items():
             ps = summarize(enr.price, enr.quota_total, paid.get(eid, ZERO), refunded.get(eid, ZERO), used.get(eid, ZERO))
-            for row in fifo(self.payments.usage(eid), ps.paid_units, ps.unit_price):
+            for row in fifo(self.payments.usage(eid), ps.paid_units, enr.price, enr.quota_total):
                 out[row["attendance_id"]] = row["state"]
         return out
 
@@ -268,6 +274,7 @@ class ReportService:
         teachers = self.reports.teacher_names()
         earned = self.reports.earned_rows(start, end)
         states = self._coverage_states({enr.id for _, enr, _, _, _ in earned})
+        values = self._checkin_values({enr.id: enr for _, enr, *_ in earned}.values())
         rows: list[CheckinRow] = []
         names: dict[int, str] = {}
         for rec, enr, course, st, units in earned:
@@ -277,7 +284,7 @@ class ReportService:
                 nickname=st.nickname, course_name=course.name, kind="package",
                 teacher_name=teachers.get(rec.teacher_id),
                 hours=float(rec.billable_hours) if rec.billable_hours is not None else None,
-                units=float(units), unit=course.quota_unit, amount=money(units * unit_price(enr.price, enr.quota_total)),
+                units=float(units), unit=course.quota_unit, amount=money(values[enr.id].get(rec.id, ZERO)),
                 pay_state=states.get(rec.id, "paid"),
             ))
         visits = self.reports.visit_fees(start, end)

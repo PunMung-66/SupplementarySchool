@@ -19,7 +19,7 @@ from sqlmodel import select
 from ..errors import NotFound
 from ..models import Attendance, Course, CourseTypeChange, Enrollment, QuotaUnit, StaffUser
 from ..schemas import CourseTypeChangeOut, CourseTypePreviewOut, MissingLeaveTime, TypeChangeMonth, TypeChangeStudent
-from .money import r2, unit_price
+from .money import r2, value_of
 from .quota import QuotaService
 from .reports import ReportService, month_bounds
 
@@ -65,9 +65,8 @@ class CourseTypeService:
         rows = []
         for p in per.values():
             enr: Enrollment = p["enr"]
-            up = unit_price(Decimal(enr.price), Decimal(enr.quota_total))
             st = students.get(enr.student_id)
-            rb, ra = p["before"] * up, p["after"] * up
+            rb, ra = value_of(enr.price, enr.quota_total, p["before"]), value_of(enr.price, enr.quota_total, p["after"])
             rows.append(TypeChangeStudent(
                 enrollment_id=enr.id, student_id=enr.student_id, student_code=st.student_code if st else "",
                 nickname=st.nickname if st else "", quota_unit=course.quota_unit, records=p["records"],

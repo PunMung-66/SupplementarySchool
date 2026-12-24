@@ -20,7 +20,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/health")
     def health():
-        return {"ok": True}
+        return {"ok": True, "version": settings.version}
 
     # Production: serve the built React app on the same port.
     dist = Path(settings.frontend_dist)

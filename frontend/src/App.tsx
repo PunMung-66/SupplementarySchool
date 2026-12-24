@@ -27,6 +27,7 @@ import PaymentsPage from "@/pages/PaymentsPage";
 import { FeedbackProvider } from "@/components/feedback";
 import { SchoolBrand } from "@/components/SchoolBrand";
 import { useUnassignedCount } from "@/lib/unassigned";
+import { useAppVersion } from "@/lib/version";
 
 type NavItem = { to: string; label: string; icon: LucideIcon; badge?: number };
 
@@ -36,6 +37,7 @@ function Shell() {
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [location.pathname]);
   const unassigned = useUnassignedCount(!!user && user.role !== "teacher");
+  const version = useAppVersion();
   if (loading) return <div className="p-10 text-center text-muted-foreground">Loading…</div>;
   if (!user) return <LoginPage />;
   const isTeacher = user.role === "teacher";
@@ -92,6 +94,7 @@ function Shell() {
         <span className="truncate">{user.display_name}</span>
         <Button variant="ghost" size="icon" className="ml-auto" onClick={logout} title="Log out"><LogOut className="h-4 w-4" /></Button>
       </div>
+      {version && <div className="-mt-2 px-2 text-xs text-muted-foreground" title="เวอร์ชันของระบบที่กำลังใช้อยู่">Version {version}</div>}
     </nav>
   );
 

@@ -12,7 +12,7 @@ from ..schemas import (
     VisitPaymentsOut, VoidIn,
 )
 from ..timeutil import local_date, to_utc
-from .money import ZERO, fifo, unit_price
+from .money import ZERO, fifo, units_for
 from .quota import QuotaService, day_start
 
 
@@ -88,9 +88,8 @@ class PaymentService:
     def coverage(self, enrollment_id: int, now: datetime) -> CoverageOut:
         enr = self.quota.get(enrollment_id)
         desc = self.quota.describe([enr], now)[0]
-        up = unit_price(enr.price, enr.quota_total)
-        paid_units = Decimal(str(desc.paid_units))
-        rows = fifo(self.payments.usage(enr.id), paid_units, up)
+        paid_units = units_for(enr.price, enr.quota_total, Decimal(str(desc.paid_total)) - Decimal(str(desc.refunded)))
+        rows = fifo(self.payments.usage(enr.id), paid_units, enr.price, enr.quota_total)
         used = sum((Decimal(str(r["units"])) for r in rows), ZERO)
         return CoverageOut(
             enrollment=desc, payments=self._out(self.payments.for_enrollment(enr.id)),
